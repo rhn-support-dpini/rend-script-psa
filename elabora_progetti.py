@@ -597,20 +597,12 @@ def _quinto_segmento_ref_key(val):
 
 
 def allocazione_struttura_standard(val):
-    """True se Assignment Name è conforme e i primi 5 segmenti ``|`` sono valorizzati."""
-    parti = _segmenti_assegnazione(val)
-    if len(parti) != PSA_N_SEGMENTI_ASSIGNMENT:
-        return False
-    if not parti[0]:
-        return False
-    for i in range(1, 5):
-        if not parti[i]:
-            return False
-    return True
+    """True se Assignment Name ha esattamente 6 campi ``|`` (i singoli campi possono essere vuoti)."""
+    return len(_segmenti_assegnazione(val)) == PSA_N_SEGMENTI_ASSIGNMENT
 
 
 def ref_key_segmento_formato_standard(ref_field):
-    """True se ref-key è ``A``, ``A@B``, … fino a quattro codici con un solo tipo di separatore (@ o &)."""
+    """True solo se ref-key è esattamente ``A@B@C@D`` o ``A&B&C&D`` (quattro codici numerici)."""
     if pd.isna(ref_field):
         return False
     s = str(ref_field).strip()
@@ -619,10 +611,10 @@ def ref_key_segmento_formato_standard(ref_field):
     if '@' in s and '&' in s:
         return False
     if '@' not in s and '&' not in s:
-        return bool(_REF_KEY_TOKEN_RE.match(s))
+        return False
     sep = '@' if '@' in s else '&'
     parts = [p.strip() for p in s.split(sep) if p.strip()]
-    if not parts or len(parts) > 4:
+    if len(parts) != 4:
         return False
     return all(_REF_KEY_TOKEN_RE.match(p) for p in parts)
 
@@ -2134,8 +2126,8 @@ def formatta_foglio_user(ws, bold, left):
 def formatta_assegnazione_dati(ws, df_dati_out, idx_col_assegnazione=2):
     """Colora le righe del tab dati in base a struttura allocazione e formato ref-key.
 
-    - Grigio: struttura non standard (≠ 6 campi ``|`` o segmenti 1–5 vuoti).
-    - Giallo pastello: ref-key (5° segmento) non nel formato ``A`` / ``A@B@…`` / ``A&B&…``.
+    - Grigio: struttura non standard (≠ 6 campi ``|``; i campi possono essere vuoti).
+    - Giallo pastello: ref-key (5° segmento) diverso da ``A@B@C@D`` / ``A&B&C&D`` (vuoto, 1–3 codici, altro).
     """
     col_assign = df_dati_out.columns[idx_col_assegnazione]
     n_cols = len(df_dati_out.columns)

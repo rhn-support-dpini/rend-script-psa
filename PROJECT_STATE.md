@@ -36,7 +36,7 @@ Automazione per elaborare export **PSA** (assegnazioni / pianificazione) e **MIR
 - Dopo il caricamento, per ogni **Riferimento tabella 1** (primo codice ref-key da colonna C → col. W nel tab **dati**) verifica che **colonna A** (progetto) e **colonna B** (seconda colonna sorgente) siano identiche su tutte le righe del gruppo.
 - Discrepanze → `log.warning` con valori distinti di A/B e numeri di riga Excel del foglio `dati`.
 - Stesso report in fondo al foglio **VERIFICA** (riepilogo + tabella dettaglio).
-- Tab **dati**: riga grigia se allocazione non standard (6 campi `|` e segmenti 1–5 valorizzati); giallo pastello se ref-key non è `A` / `A@B@…` / `A&B&…`.
+- Tab **dati**: riga grigia solo se ≠ 6 campi `|` (campi vuoti ammessi); giallo pastello se ref-key non è esattamente `A@B@C@D` o `A&B&C&D` (vuoto o 1–3 codici inclusi).
 - A fine run: tabella distinte **OPA / Rif. tabella 1 / Progetto** su log e foglio **VERIFICA**.
 
 ### Sessione 2026-11-23 — `crea_PSA_Doc.py`
