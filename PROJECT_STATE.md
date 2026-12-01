@@ -1,6 +1,6 @@
 # PROJECT_STATE — rend-script-psa
 
-Ultimo aggiornamento: 2026-11-17 (validazione input PSA .RecordError).
+Ultimo aggiornamento: 2026-12-01 (`elabora_progetti.py` — verifica A/B per rif. tabella 1).
 
 Documento di handoff per sessioni successive: cosa c’è nel repo, come funziona, cosa è stato toccato di recente, e cosa evitare.
 
@@ -30,6 +30,16 @@ Automazione per elaborare export **PSA** (assegnazioni / pianificazione) e **MIR
 ---
 
 ## Implementato / modificato (cronologia recente)
+
+### Sessione 2026-12-01 — `elabora_progetti.py` (coerenza A/B vs rif. tabella 1)
+
+- Dopo il caricamento, per ogni **Riferimento tabella 1** (primo codice ref-key da colonna C → col. W nel tab **dati**) verifica che **colonna A** (progetto) e **colonna B** (seconda colonna sorgente) siano identiche su tutte le righe del gruppo.
+- Discrepanze → `log.warning` con valori distinti di A/B e numeri di riga Excel del foglio `dati`.
+- Stesso report in fondo al foglio **VERIFICA** (riepilogo + tabella dettaglio).
+
+### Sessione 2026-11-23 — `crea_PSA_Doc.py`
+
+- Nuovo script che genera **`Note_gestione_PSA.docx`** («Note sulla gestione di PSA»): indice con hyperlink e campi **PAGEREF**, capitoli Introduzione (TBD o testo conservato), colonne PSA da file **DvP***, RHProj (indici ref-key + elenco progetti unici da tab **dati**), **Tabella di Export 2**. In aggiornamento preserva il capitolo 1 se non è più il segnaposto TBD.
 
 ### Sessione 2026-11-17 — `elabora_progetti.py` / `goAll` (Result-PSA solo con timestamp)
 

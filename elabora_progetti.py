@@ -668,6 +668,119 @@ def norm_ref_key(k):
     return s
 
 
+def _norm_valore_foglio_dati(val):
+    if pd.isna(val):
+        return ''
+    return str(val).strip()
+
+
+def calcola_verifica_coerenza_ab_per_riferimento_tabella_1(df_dati, col_proj):
+    """Raggruppa per rif. tabella 1 e individua coppie A/B discordanti nel tab dati.
+
+    Returns:
+        dict con ``n_codici_distinti``, ``n_codici_con_discrepanza``, ``righe`` (lista flatten
+        per foglio VERIFICA: rif1, n_righe_gruppo, col_a, col_b, righe_excel).
+    """
+    vuoto = {
+        'n_codici_distinti': 0,
+        'n_codici_con_discrepanza': 0,
+        'righe': [],
+    }
+    if df_dati is None or df_dati.empty:
+        return vuoto
+
+    col_b = df_dati.columns[1]
+    col_rif = COL_RIF_TABELLA_1
+
+    work = df_dati.copy()
+    work['_rif1'] = work[col_rif].map(norm_ref_key)
+    candidati = work[work['_rif1'].astype(bool)]
+    if candidati.empty:
+        return vuoto
+
+    righe_report = []
+    n_discrepanze = 0
+
+    for rif1, grp in candidati.groupby('_rif1', sort=True):
+        coppie = {}
+        for idx, row in grp.iterrows():
+            chiave = (
+                _norm_valore_foglio_dati(row[col_proj]),
+                _norm_valore_foglio_dati(row[col_b]),
+            )
+            coppie.setdefault(chiave, []).append(int(idx) + 2)
+
+        if len(coppie) <= 1:
+            continue
+
+        n_discrepanze += 1
+        for (val_a, val_b), righe_excel in sorted(coppie.items(), key=lambda x: min(x[1])):
+            righe_report.append({
+                'rif1': rif1,
+                'n_righe_gruppo': len(grp),
+                'col_a': val_a,
+                'col_b': val_b,
+                'righe_excel': ', '.join(str(r) for r in sorted(righe_excel)),
+            })
+
+    return {
+        'n_codici_distinti': int(candidati['_rif1'].nunique()),
+        'n_codici_con_discrepanza': n_discrepanze,
+        'righe': righe_report,
+    }
+
+
+def verifica_coerenza_ab_per_riferimento_tabella_1(df_dati, col_proj):
+    """Controlla coerenza colonne A e B del tab dati raggruppando per rif. tabella 1 (col. W).
+
+    Per ogni valore di ``Riferimento tabella 1`` (primo codice del ref-key in colonna C),
+    le celle di colonna A (progetto) e B (seconda colonna sorgente) devono coincidere
+    su tutte le righe del gruppo. Le discrepanze sono scritte a log (warning).
+
+    Returns:
+        Report strutturato (stesso formato di ``calcola_verifica_coerenza_ab_per_riferimento_tabella_1``).
+    """
+    report = calcola_verifica_coerenza_ab_per_riferimento_tabella_1(df_dati, col_proj)
+    n_discrepanze = report['n_codici_con_discrepanza']
+    n_codici = report['n_codici_distinti']
+
+    for block in _iter_blocchi_log_coerenza_ab(report):
+        rif1, n_gruppo, dettagli = block
+        log.warning(
+            "Discrepanza colonne A/B per Riferimento tabella 1=%r (%d righe nel tab dati):",
+            rif1,
+            n_gruppo,
+        )
+        for val_a, val_b, righe_excel in dettagli:
+            log.warning("  A=%r  B=%r  → righe Excel: %s", val_a, val_b, righe_excel)
+
+    if n_discrepanze:
+        log.warning(
+            "Verifica A/B per rif. tabella 1: %d codici con discrepanze su %d distinti.",
+            n_discrepanze,
+            n_codici,
+        )
+    elif n_codici:
+        log.info(
+            "Verifica A/B per rif. tabella 1: nessuna discrepanza (%d codici distinti).",
+            n_codici,
+        )
+    return report
+
+
+def _iter_blocchi_log_coerenza_ab(report):
+    """Raggruppa le righe flatten del report per rif1 (solo gruppi con discrepanza)."""
+    by_rif = {}
+    for row in report.get('righe', []):
+        rif1 = row['rif1']
+        if rif1 not in by_rif:
+            by_rif[rif1] = {'n_righe_gruppo': row['n_righe_gruppo'], 'dettagli': []}
+        by_rif[rif1]['dettagli'].append((row['col_a'], row['col_b'], row['righe_excel']))
+    for rif1 in sorted(by_rif.keys(), key=str):
+        entry = by_rif[rif1]
+        yield rif1, entry['n_righe_gruppo'], entry['dettagli']
+
+
 def somme_giornate_dict(df, group_col, col_actual):
     """Somma ore per group_col convertite in gg, chiavi riferimento normalizzate."""
     if df is None or df.empty:
@@ -3171,6 +3284,37 @@ def scrivi_foglio_verifica(wb, meta):
         if ref_key and not lookup_somma_ref(somme_rif, ref_key) and not lookup_somma_ref(somme_sotto, ref_key):
             ws.cell(row=r, column=7, value='ref assente nel sorgente')
         r += 1
+
+    coerenza_ab = meta.get('coerenza_ab_rif1') or {}
+    r += 1
+    ws.cell(row=r, column=1, value='Coerenza A/B per Rif. tabella 1 (tab dati)').font = bold
+    r += 1
+    ws.cell(row=r, column=1, value='Codici rif. 1 distinti')
+    ws.cell(row=r, column=2, value=coerenza_ab.get('n_codici_distinti', 0))
+    r += 1
+    ws.cell(row=r, column=1, value='Codici con discrepanza A/B')
+    ws.cell(row=r, column=2, value=coerenza_ab.get('n_codici_con_discrepanza', 0))
+    righe_ab = coerenza_ab.get('righe') or []
+    if righe_ab:
+        r += 1
+        ws.cell(row=r, column=1, value='Rif. tabella 1').font = bold
+        ws.cell(row=r, column=2, value='Righe gruppo').font = bold
+        ws.cell(row=r, column=3, value='Colonna A (progetto)').font = bold
+        ws.cell(row=r, column=4, value='Colonna B').font = bold
+        ws.cell(row=r, column=5, value='Righe Excel (foglio dati)').font = bold
+        r += 1
+        for row in righe_ab:
+            ws.cell(row=r, column=1, value=row.get('rif1', ''))
+            ws.cell(row=r, column=2, value=row.get('n_righe_gruppo', ''))
+            ws.cell(row=r, column=3, value=row.get('col_a', ''))
+            ws.cell(row=r, column=4, value=row.get('col_b', ''))
+            ws.cell(row=r, column=5, value=row.get('righe_excel', ''))
+            r += 1
+    elif coerenza_ab.get('n_codici_distinti', 0):
+        r += 1
+        ws.cell(row=r, column=1, value='(nessuna discrepanza A/B per rif. tabella 1)')
+        r += 1
+
     autofit_columns(ws, scan_rows=r + 2)
 
 
@@ -4201,6 +4345,9 @@ def elabora_dati(file_excel_input, file_cust_config, file_output, cliente_filter
         df_dati_comp_full = df_dati_comp.copy()
         df_dati_comp_full['sett_calc'] = df_dati_comp_full[col_period].apply(estrai_settimana)
 
+        report_coerenza_ab_rif1 = verifica_coerenza_ab_per_riferimento_tabella_1(
+            df_dati_comp_full, col_proj)
+
         if cliente_filter:
             mask = df_dati_comp['Cliente'].str.strip().str.lower() == cliente_filter.strip().lower()
             df_dati_comp = df_dati_comp[mask].reset_index(drop=True)
@@ -4326,6 +4473,7 @@ def elabora_dati(file_excel_input, file_cust_config, file_output, cliente_filter
                 progetti_ignorati, config, col_proj, df_dati_comp_full),
             'codice_interno_j': codice_interno_j_calc,
             'somme': somme_ci,
+            'coerenza_ab_rif1': report_coerenza_ab_rif1,
         })
 
         formatta_foglio_tentative(wb['Tentative'], df_dati_comp, col_proj, col_role_name, col_period,
