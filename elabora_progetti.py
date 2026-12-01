@@ -569,13 +569,62 @@ COLONNE_ASSEGNAZIONE_DERIVATE = [
 
 # Separatori ref-key nel 5° segmento assegnazione: @ (attuale) o & (legacy).
 _RIF_TAB_SEP_RE = re.compile(r'\s*[@&]\s*')
+_REF_KEY_TOKEN_RE = re.compile(r'^\d+(?:\.\d+)?$')
 FILLS_GRIGIO_ASSEGNAZIONE = PatternFill(fill_type='solid', fgColor='D9D9D9')
+FILLS_GIALLO_REF_KEY_DATI = PatternFill(fill_type='solid', fgColor='FFFDE7')
 FILLS_GRIGIO_PRJ_IGNORE = FILLS_GRIGIO_ASSEGNAZIONE
 
 
 def assegnazione_conforme(val):
     """Alias di ``assignment_name_conforme`` (6 campi ``|`` nell'Assignment Name)."""
     return assignment_name_conforme(val)
+
+
+def _segmenti_assegnazione(val):
+    if pd.isna(val):
+        return []
+    s = str(val).strip()
+    if not s:
+        return []
+    return [p.strip() for p in s.split('|')]
+
+
+def _quinto_segmento_ref_key(val):
+    parti = _segmenti_assegnazione(val)
+    if len(parti) >= 5:
+        return parti[4]
+    return ''
+
+
+def allocazione_struttura_standard(val):
+    """True se Assignment Name è conforme e i primi 5 segmenti ``|`` sono valorizzati."""
+    parti = _segmenti_assegnazione(val)
+    if len(parti) != PSA_N_SEGMENTI_ASSIGNMENT:
+        return False
+    if not parti[0]:
+        return False
+    for i in range(1, 5):
+        if not parti[i]:
+            return False
+    return True
+
+
+def ref_key_segmento_formato_standard(ref_field):
+    """True se ref-key è ``A``, ``A@B``, … fino a quattro codici con un solo tipo di separatore (@ o &)."""
+    if pd.isna(ref_field):
+        return False
+    s = str(ref_field).strip()
+    if not s:
+        return False
+    if '@' in s and '&' in s:
+        return False
+    if '@' not in s and '&' not in s:
+        return bool(_REF_KEY_TOKEN_RE.match(s))
+    sep = '@' if '@' in s else '&'
+    parts = [p.strip() for p in s.split(sep) if p.strip()]
+    if not parts or len(parts) > 4:
+        return False
+    return all(_REF_KEY_TOKEN_RE.match(p) for p in parts)
 
 
 def _to_int_riferimento_tabella(s):
@@ -766,6 +815,44 @@ def verifica_coerenza_ab_per_riferimento_tabella_1(df_dati, col_proj):
             n_codici,
         )
     return report
+
+
+def tabella_riepilogo_opa_rif_progetto(df_dati, col_proj):
+    """Combinazioni distinte OPA (col. B), Rif. tabella 1 e nome progetto (col. A)."""
+    if df_dati is None or df_dati.empty:
+        return []
+    col_b = df_dati.columns[1]
+    col_rif = COL_RIF_TABELLA_1
+    viste = []
+    visti = set()
+    for _, row in df_dati.iterrows():
+        opa = _norm_valore_foglio_dati(row[col_b])
+        progetto = _norm_valore_foglio_dati(row[col_proj])
+        rif1 = norm_ref_key(row[col_rif])
+        chiave = (opa, rif1, progetto)
+        if chiave in visti:
+            continue
+        visti.add(chiave)
+        viste.append({'opa': opa, 'rif1': rif1, 'progetto': progetto})
+    viste.sort(key=lambda r: (str(r['rif1']), r['opa'], r['progetto']))
+    return viste
+
+
+def log_tabella_riepilogo_opa_rif_progetto(righe):
+    if not righe:
+        log.info("Riepilogo OPA / Rif. tabella 1 / Progetto: nessuna riga.")
+        return
+    log.info(
+        "Riepilogo OPA / Rif. tabella 1 / Progetto (%d combinazioni distinte):",
+        len(righe),
+    )
+    for row in righe:
+        log.info(
+            "  OPA=%r  Rif. tabella 1=%r  Progetto=%r",
+            row['opa'],
+            row['rif1'],
+            row['progetto'],
+        )
 
 
 def _iter_blocchi_log_coerenza_ab(report):
@@ -2045,15 +2132,23 @@ def formatta_foglio_user(ws, bold, left):
 # --- SCRITTURA FOGLI BASE ---
 
 def formatta_assegnazione_dati(ws, df_dati_out, idx_col_assegnazione=2):
-    """Evidenzia in grigio chiaro l'intera riga se l'assegnazione non è conforme."""
+    """Colora le righe del tab dati in base a struttura allocazione e formato ref-key.
+
+    - Grigio: struttura non standard (≠ 6 campi ``|`` o segmenti 1–5 vuoti).
+    - Giallo pastello: ref-key (5° segmento) non nel formato ``A`` / ``A@B@…`` / ``A&B&…``.
+    """
     col_assign = df_dati_out.columns[idx_col_assegnazione]
     n_cols = len(df_dati_out.columns)
     for i, val in enumerate(df_dati_out[col_assign]):
-        if assegnazione_conforme(val):
-            continue
         row = i + 2
+        if not allocazione_struttura_standard(val):
+            fill = FILLS_GRIGIO_ASSEGNAZIONE
+        elif not ref_key_segmento_formato_standard(_quinto_segmento_ref_key(val)):
+            fill = FILLS_GIALLO_REF_KEY_DATI
+        else:
+            continue
         for ci in range(1, n_cols + 1):
-            ws.cell(row=row, column=ci).fill = FILLS_GRIGIO_ASSEGNAZIONE
+            ws.cell(row=row, column=ci).fill = fill
 
 
 def evidenzia_progetti_prj_ignore_dettaglio_ruoli(ws_dr, data_start_row, ultima_riga,
@@ -3315,6 +3410,24 @@ def scrivi_foglio_verifica(wb, meta):
         ws.cell(row=r, column=1, value='(nessuna discrepanza A/B per rif. tabella 1)')
         r += 1
 
+    opa_rif_progetto = meta.get('opa_rif_progetto') or []
+    r += 1
+    ws.cell(row=r, column=1, value='Riepilogo OPA / Rif. tabella 1 / Progetto').font = bold
+    r += 1
+    if opa_rif_progetto:
+        ws.cell(row=r, column=1, value='OPA').font = bold
+        ws.cell(row=r, column=2, value='Rif. tabella 1').font = bold
+        ws.cell(row=r, column=3, value='Progetto').font = bold
+        r += 1
+        for row in opa_rif_progetto:
+            ws.cell(row=r, column=1, value=row.get('opa', ''))
+            ws.cell(row=r, column=2, value=row.get('rif1', ''))
+            ws.cell(row=r, column=3, value=row.get('progetto', ''))
+            r += 1
+    else:
+        ws.cell(row=r, column=1, value='(nessuna combinazione)')
+        r += 1
+
     autofit_columns(ws, scan_rows=r + 2)
 
 
@@ -4347,6 +4460,8 @@ def elabora_dati(file_excel_input, file_cust_config, file_output, cliente_filter
 
         report_coerenza_ab_rif1 = verifica_coerenza_ab_per_riferimento_tabella_1(
             df_dati_comp_full, col_proj)
+        tabella_opa_rif_progetto = tabella_riepilogo_opa_rif_progetto(
+            df_dati_comp_full, col_proj)
 
         if cliente_filter:
             mask = df_dati_comp['Cliente'].str.strip().str.lower() == cliente_filter.strip().lower()
@@ -4474,6 +4589,7 @@ def elabora_dati(file_excel_input, file_cust_config, file_output, cliente_filter
             'codice_interno_j': codice_interno_j_calc,
             'somme': somme_ci,
             'coerenza_ab_rif1': report_coerenza_ab_rif1,
+            'opa_rif_progetto': tabella_opa_rif_progetto,
         })
 
         formatta_foglio_tentative(wb['Tentative'], df_dati_comp, col_proj, col_role_name, col_period,
@@ -4496,6 +4612,7 @@ def elabora_dati(file_excel_input, file_cust_config, file_output, cliente_filter
 
         wb.save(file_output)
         rimuovi_result_psa_senza_timestamp_in_cartella(file_output)
+        log_tabella_riepilogo_opa_rif_progetto(tabella_opa_rif_progetto)
         log.info("SUCCESSO: File generato con tutte le intestazioni e dati codice interno.")
 
     except Exception as e:
