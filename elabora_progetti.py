@@ -715,12 +715,61 @@ def _norm_valore_foglio_dati(val):
     return str(val).strip()
 
 
-def calcola_verifica_coerenza_ab_per_riferimento_tabella_1(df_dati, col_proj):
-    """Raggruppa per rif. tabella 1 e individua coppie A/B discordanti nel tab dati.
+def carica_tabella_rif_tab1_opa_progetto(config):
+    """Tabella di riferimento da ``RifTab1OpaProgettoN`` in cust.config (OPA|rif1|Progetto)."""
+    if not config:
+        return []
+    righe = []
+    for key in sorted(config.keys()):
+        if not key.startswith('RifTab1OpaProgetto'):
+            continue
+        suffix = key[len('RifTab1OpaProgetto'):]
+        if not suffix.isdigit():
+            continue
+        val = (config.get(key) or '').strip()
+        if not val:
+            continue
+        parti = val.split('|', 2)
+        if len(parti) != 3:
+            log.warning("   %s: formato non valido (atteso OPA|rif1|Progetto)", key)
+            continue
+        righe.append({
+            'opa': parti[0].strip(),
+            'rif1': norm_ref_key(parti[1].strip()),
+            'progetto': parti[2].strip(),
+        })
+    return righe
 
-    Returns:
-        dict con ``n_codici_distinti``, ``n_codici_con_discrepanza``, ``righe`` (lista flatten
-        per foglio VERIFICA: rif1, n_righe_gruppo, col_a, col_b, righe_excel).
+
+def _righe_excel_dati_tripla(df_dati, col_proj, rif1, opa=None, progetto=None):
+    col_b = df_dati.columns[1]
+    col_rif = COL_RIF_TABELLA_1
+    out = []
+    for idx, row in df_dati.iterrows():
+        r1 = norm_ref_key(row[col_rif])
+        if r1 != rif1:
+            continue
+        o = _norm_valore_foglio_dati(row[col_b])
+        p = _norm_valore_foglio_dati(row[col_proj])
+        if opa is not None and o != opa:
+            continue
+        if progetto is not None and p != progetto:
+            continue
+        out.append(int(idx) + 2)
+    return sorted(out)
+
+
+def calcola_verifica_coerenza_opa_rif_progetto(
+    df_dati,
+    col_proj,
+    tabella_effettiva,
+    tabella_riferimento=None,
+):
+    """Verifica OPA / rif. tabella 1 / Progetto sul tab dati.
+
+    Usa le combinazioni distinte effettive (tabella riepilogo) e, se presente, la tabella
+    di riferimento da cust.config. Segnala più combinazioni per lo stesso rif. tabella 1
+    e triple non allineate al riferimento.
     """
     vuoto = {
         'n_codici_distinti': 0,
@@ -730,80 +779,128 @@ def calcola_verifica_coerenza_ab_per_riferimento_tabella_1(df_dati, col_proj):
     if df_dati is None or df_dati.empty:
         return vuoto
 
-    col_b = df_dati.columns[1]
     col_rif = COL_RIF_TABELLA_1
-
-    work = df_dati.copy()
-    work['_rif1'] = work[col_rif].map(norm_ref_key)
-    candidati = work[work['_rif1'].astype(bool)]
+    candidati = df_dati[df_dati[col_rif].map(norm_ref_key).astype(bool)]
     if candidati.empty:
         return vuoto
 
+    if tabella_effettiva is None:
+        tabella_effettiva = tabella_riepilogo_opa_rif_progetto(df_dati, col_proj)
+
+    atteso_per_rif = {}
+    if tabella_riferimento:
+        for row in tabella_riferimento:
+            atteso_per_rif[row['rif1']] = row
+
+    by_rif = {}
+    for row in tabella_effettiva:
+        by_rif.setdefault(row['rif1'], []).append(row)
+
     righe_report = []
-    n_discrepanze = 0
+    codici_disc = set()
+    viste_chiavi = set()
 
-    for rif1, grp in candidati.groupby('_rif1', sort=True):
-        coppie = {}
-        for idx, row in grp.iterrows():
-            chiave = (
-                _norm_valore_foglio_dati(row[col_proj]),
-                _norm_valore_foglio_dati(row[col_b]),
-            )
-            coppie.setdefault(chiave, []).append(int(idx) + 2)
+    def _aggiungi_riga(motivo, rif1, opa, progetto, opa_atteso='', progetto_atteso=''):
+        chiave = (rif1, opa, progetto, motivo)
+        if chiave in viste_chiavi:
+            return
+        viste_chiavi.add(chiave)
+        codici_disc.add(rif1)
+        n_gruppo = len(_righe_excel_dati_tripla(df_dati, col_proj, rif1))
+        excel_rows = _righe_excel_dati_tripla(df_dati, col_proj, rif1, opa, progetto)
+        righe_report.append({
+            'rif1': rif1,
+            'opa': opa,
+            'progetto': progetto,
+            'opa_atteso': opa_atteso,
+            'progetto_atteso': progetto_atteso,
+            'motivo': motivo,
+            'n_righe_gruppo': n_gruppo,
+            'righe_excel': ', '.join(str(r) for r in excel_rows),
+        })
 
-        if len(coppie) <= 1:
-            continue
+    for rif1, entries in sorted(by_rif.items(), key=lambda x: str(x[0])):
+        if len(entries) > 1:
+            for e in entries:
+                exp = atteso_per_rif.get(rif1, {})
+                _aggiungi_riga(
+                    'più combinazioni OPA/progetto per stesso rif. tabella 1',
+                    rif1,
+                    e['opa'],
+                    e['progetto'],
+                    exp.get('opa', ''),
+                    exp.get('progetto', ''),
+                )
 
-        n_discrepanze += 1
-        for (val_a, val_b), righe_excel in sorted(coppie.items(), key=lambda x: min(x[1])):
-            righe_report.append({
-                'rif1': rif1,
-                'n_righe_gruppo': len(grp),
-                'col_a': val_a,
-                'col_b': val_b,
-                'righe_excel': ', '.join(str(r) for r in sorted(righe_excel)),
-            })
+    if atteso_per_rif:
+        for row in tabella_effettiva:
+            rif1 = row['rif1']
+            exp = atteso_per_rif.get(rif1)
+            if not exp:
+                _aggiungi_riga(
+                    'rif. tabella 1 assente in tabella di riferimento',
+                    rif1,
+                    row['opa'],
+                    row['progetto'],
+                )
+                continue
+            if row['opa'] != exp['opa'] or row['progetto'] != exp['progetto']:
+                _aggiungi_riga(
+                    'OPA/progetto diversi dal riferimento',
+                    rif1,
+                    row['opa'],
+                    row['progetto'],
+                    exp['opa'],
+                    exp['progetto'],
+                )
 
     return {
-        'n_codici_distinti': int(candidati['_rif1'].nunique()),
-        'n_codici_con_discrepanza': n_discrepanze,
+        'n_codici_distinti': int(candidati[col_rif].map(norm_ref_key).nunique()),
+        'n_codici_con_discrepanza': len(codici_disc),
         'righe': righe_report,
     }
 
 
-def verifica_coerenza_ab_per_riferimento_tabella_1(df_dati, col_proj):
-    """Controlla coerenza colonne A e B del tab dati raggruppando per rif. tabella 1 (col. W).
-
-    Per ogni valore di ``Riferimento tabella 1`` (primo codice del ref-key in colonna C),
-    le celle di colonna A (progetto) e B (seconda colonna sorgente) devono coincidere
-    su tutte le righe del gruppo. Le discrepanze sono scritte a log (warning).
-
-    Returns:
-        Report strutturato (stesso formato di ``calcola_verifica_coerenza_ab_per_riferimento_tabella_1``).
-    """
-    report = calcola_verifica_coerenza_ab_per_riferimento_tabella_1(df_dati, col_proj)
+def verifica_coerenza_ab_per_riferimento_tabella_1(
+    df_dati,
+    col_proj,
+    tabella_effettiva=None,
+    tabella_riferimento=None,
+):
+    """Controlla coerenza OPA / rif. tabella 1 / Progetto (tab riepilogo + cust.config)."""
+    report = calcola_verifica_coerenza_opa_rif_progetto(
+        df_dati, col_proj, tabella_effettiva, tabella_riferimento,
+    )
     n_discrepanze = report['n_codici_con_discrepanza']
     n_codici = report['n_codici_distinti']
 
-    for block in _iter_blocchi_log_coerenza_ab(report):
+    for block in _iter_blocchi_log_coerenza_opa_rif(report):
         rif1, n_gruppo, dettagli = block
         log.warning(
-            "Discrepanza colonne A/B per Riferimento tabella 1=%r (%d righe nel tab dati):",
+            "Discrepanza OPA/progetto per Rif. tabella 1=%r (%d righe nel tab dati):",
             rif1,
             n_gruppo,
         )
-        for val_a, val_b, righe_excel in dettagli:
-            log.warning("  A=%r  B=%r  → righe Excel: %s", val_a, val_b, righe_excel)
+        for det in dettagli:
+            log.warning(
+                "  OPA=%r  Progetto=%r  [%s] atteso OPA=%r Progetto=%r → righe Excel: %s",
+                det['opa'],
+                det['progetto'],
+                det['motivo'],
+                det['opa_atteso'],
+                det['progetto_atteso'],
+                det['righe_excel'],
+            )
 
     if n_discrepanze:
         log.warning(
-            "Verifica A/B per rif. tabella 1: %d codici con discrepanze su %d distinti.",
+            "Verifica OPA/rif. tabella 1/progetto: %d codici con discrepanze su %d distinti.",
             n_discrepanze,
             n_codici,
         )
     elif n_codici:
         log.info(
-            "Verifica A/B per rif. tabella 1: nessuna discrepanza (%d codici distinti).",
+            "Verifica OPA/rif. tabella 1/progetto: nessuna discrepanza (%d codici distinti).",
             n_codici,
         )
     return report
@@ -847,14 +944,21 @@ def log_tabella_riepilogo_opa_rif_progetto(righe):
         )
 
 
-def _iter_blocchi_log_coerenza_ab(report):
+def _iter_blocchi_log_coerenza_opa_rif(report):
     """Raggruppa le righe flatten del report per rif1 (solo gruppi con discrepanza)."""
     by_rif = {}
     for row in report.get('righe', []):
         rif1 = row['rif1']
         if rif1 not in by_rif:
             by_rif[rif1] = {'n_righe_gruppo': row['n_righe_gruppo'], 'dettagli': []}
-        by_rif[rif1]['dettagli'].append((row['col_a'], row['col_b'], row['righe_excel']))
+        by_rif[rif1]['dettagli'].append({
+            'opa': row.get('opa', ''),
+            'progetto': row.get('progetto', ''),
+            'opa_atteso': row.get('opa_atteso', ''),
+            'progetto_atteso': row.get('progetto_atteso', ''),
+            'motivo': row.get('motivo', ''),
+            'righe_excel': row.get('righe_excel', ''),
+        })
     for rif1 in sorted(by_rif.keys(), key=str):
         entry = by_rif[rif1]
         yield rif1, entry['n_righe_gruppo'], entry['dettagli']
@@ -3374,32 +3478,36 @@ def scrivi_foglio_verifica(wb, meta):
 
     coerenza_ab = meta.get('coerenza_ab_rif1') or {}
     r += 1
-    ws.cell(row=r, column=1, value='Coerenza A/B per Rif. tabella 1 (tab dati)').font = bold
+    ws.cell(row=r, column=1, value='Coerenza OPA / Rif. tabella 1 / Progetto').font = bold
     r += 1
     ws.cell(row=r, column=1, value='Codici rif. 1 distinti')
     ws.cell(row=r, column=2, value=coerenza_ab.get('n_codici_distinti', 0))
     r += 1
-    ws.cell(row=r, column=1, value='Codici con discrepanza A/B')
+    ws.cell(row=r, column=1, value='Codici con discrepanza')
     ws.cell(row=r, column=2, value=coerenza_ab.get('n_codici_con_discrepanza', 0))
     righe_ab = coerenza_ab.get('righe') or []
     if righe_ab:
         r += 1
         ws.cell(row=r, column=1, value='Rif. tabella 1').font = bold
-        ws.cell(row=r, column=2, value='Righe gruppo').font = bold
-        ws.cell(row=r, column=3, value='Colonna A (progetto)').font = bold
-        ws.cell(row=r, column=4, value='Colonna B').font = bold
-        ws.cell(row=r, column=5, value='Righe Excel (foglio dati)').font = bold
+        ws.cell(row=r, column=2, value='OPA').font = bold
+        ws.cell(row=r, column=3, value='Progetto').font = bold
+        ws.cell(row=r, column=4, value='OPA atteso').font = bold
+        ws.cell(row=r, column=5, value='Progetto atteso').font = bold
+        ws.cell(row=r, column=6, value='Motivo').font = bold
+        ws.cell(row=r, column=7, value='Righe Excel (foglio dati)').font = bold
         r += 1
         for row in righe_ab:
             ws.cell(row=r, column=1, value=row.get('rif1', ''))
-            ws.cell(row=r, column=2, value=row.get('n_righe_gruppo', ''))
-            ws.cell(row=r, column=3, value=row.get('col_a', ''))
-            ws.cell(row=r, column=4, value=row.get('col_b', ''))
-            ws.cell(row=r, column=5, value=row.get('righe_excel', ''))
+            ws.cell(row=r, column=2, value=row.get('opa', ''))
+            ws.cell(row=r, column=3, value=row.get('progetto', ''))
+            ws.cell(row=r, column=4, value=row.get('opa_atteso', ''))
+            ws.cell(row=r, column=5, value=row.get('progetto_atteso', ''))
+            ws.cell(row=r, column=6, value=row.get('motivo', ''))
+            ws.cell(row=r, column=7, value=row.get('righe_excel', ''))
             r += 1
     elif coerenza_ab.get('n_codici_distinti', 0):
         r += 1
-        ws.cell(row=r, column=1, value='(nessuna discrepanza A/B per rif. tabella 1)')
+        ws.cell(row=r, column=1, value='(nessuna discrepanza OPA/rif. tabella 1/progetto)')
         r += 1
 
     opa_rif_progetto = meta.get('opa_rif_progetto') or []
@@ -4450,10 +4558,15 @@ def elabora_dati(file_excel_input, file_cust_config, file_output, cliente_filter
         df_dati_comp_full = df_dati_comp.copy()
         df_dati_comp_full['sett_calc'] = df_dati_comp_full[col_period].apply(estrai_settimana)
 
-        report_coerenza_ab_rif1 = verifica_coerenza_ab_per_riferimento_tabella_1(
-            df_dati_comp_full, col_proj)
         tabella_opa_rif_progetto = tabella_riepilogo_opa_rif_progetto(
             df_dati_comp_full, col_proj)
+        tabella_rif_opa_progetto = carica_tabella_rif_tab1_opa_progetto(config)
+        report_coerenza_ab_rif1 = verifica_coerenza_ab_per_riferimento_tabella_1(
+            df_dati_comp_full,
+            col_proj,
+            tabella_effettiva=tabella_opa_rif_progetto,
+            tabella_riferimento=tabella_rif_opa_progetto,
+        )
 
         if cliente_filter:
             mask = df_dati_comp['Cliente'].str.strip().str.lower() == cliente_filter.strip().lower()
