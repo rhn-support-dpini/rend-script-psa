@@ -4,8 +4,8 @@ Ultimo aggiornamento: 2026-12-08 (`elabora_JKAN.py` — report HTML baseline JBo
 
 ### Sessione 2026-12-08 — `elabora_JKAN.py` (HTML baseline JBoss)
 
-- Nuovo output **`<input>-baseline-JBoss.html`**: titolo «Report attivita' di innalzamento baseline JBoss»; indice e data generazione/snapshot; riepilogo acronimi per **scope** e colonne Kanban + riquadro **Produzione** (Done con tag Production/Produzione); grafico lavorato/attesa solo **Acronimi Done**; CFD (senza sottotitolo colli di bottiglia); evoluzione colonne (comparata + 6 grafici per colonna ingranditi); Pipeline Scrum con serie/lista Produzione; burnup/burndown **senza** stima di fine; WIP.
-- `riepilogo_acronimi_scope` → chiave `acronimi_in_produzione`; helper `acronimi_done_con_tag_produzione`.
+- Nuovo output **`<input>-baseline-JBoss.html`**: titolo «Report attivita' di innalzamento baseline JBoss»; indice e data generazione/snapshot; riepilogo acronimi per **scope** e colonne Kanban + riquadro **In Produzione**; grafico lavorato/attesa **Acronimi Done** (senza riferimenti colonne V/K); sezione **Acronimi Done e in Produzione** (cumulativo da data tag `# Produzione -` per settimana ISO); CFD; colonne Kanban; Pipeline Scrum con serie **In Produzione**; burnup/burndown senza stima di fine; WIP.
+- `serie_cumulativa_in_produzione_per_snapshot` + `date_messa_in_produzione_da_card`; `genera_html_baseline_jboss(..., card=card)`.
 
 Documento di handoff per sessioni successive: cosa c’è nel repo, come funziona, cosa è stato toccato di recente, e cosa evitare.
 
