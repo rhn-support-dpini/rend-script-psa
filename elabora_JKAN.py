@@ -3661,6 +3661,21 @@ def serie_cumulativa_in_produzione_per_snapshot(df, card):
     return serie
 
 
+def serie_cfd_done_senza_produzione_e_produzione(df, produzione_serie):
+    """
+    Per il CFD impilato: divide Acronimi done tra quota non ancora in produzione
+    e In Produzione (senza alterare il totale scope per snapshot).
+    """
+    done_senza = []
+    in_prod = []
+    for i, done in enumerate(df["Acronimi done"].astype(int).tolist()):
+        prod = int(produzione_serie[i]) if i < len(produzione_serie) else 0
+        p = min(prod, done)
+        in_prod.append(p)
+        done_senza.append(done - p)
+    return done_senza, in_prod
+
+
 def riepilogo_acronimi_scope(card):
     """Target, concordati (scope Kanban), in verifica, gap e liste acronimi per verifica."""
     conteggi, _ = conteggio_per_colonna_kanban(card)
@@ -6046,6 +6061,13 @@ def genera_html_baseline_jboss(
     dati["burndown"]["remaining_produzione"] = [
         SCOPE_TOTALE_CARD - int(n) for n in produzione_serie
     ]
+    done_senza_prod, in_prod_cfd = serie_cfd_done_senza_produzione_e_produzione(
+        df, produzione_serie
+    )
+    dati["cfd"] = {
+        "done_senza_produzione": done_senza_prod,
+        "in_produzione": in_prod_cfd,
+    }
 
     chart_json = json.dumps(dati, ensure_ascii=False)
     tabella_cfd_html = _html_tabella_cfd_baseline(df, produzione_serie)
@@ -6174,7 +6196,7 @@ def genera_html_baseline_jboss(
 
   <section id="cfd">
     <h2>Cumulative Flow Diagram (CFD)</h2>
-    <p class="sub">Aree impilate: colonne Kanban da storico snapshot. Linea <b>In Produzione</b>: cumulativo da data nel tag Produzione/Production (settimana ISO).</p>
+    <p class="sub">Aree impilate come le altre colonne Kanban; <b>Acronimi Done</b> è scissa tra completati non ancora in produzione e <b>In Produzione</b> (cumulativo da tag Produzione/Production, settimana ISO).</p>
     <div class="chart-wrap-lg"><canvas id="chart-cfd"></canvas></div>
 {tabella_cfd_html}
   </section>
@@ -6277,17 +6299,52 @@ def genera_html_baseline_jboss(
       stack: stackId,
       fill: true,
       tension: 0.25,
-      pointRadius: 2,
-      order: 1
+      pointRadius: 2
     }};
+  }}
+
+  function stackedCfdArea(label, data, color, stackId) {{
+    return {{
+      label: label,
+      data: data,
+      borderColor: color,
+      backgroundColor: color,
+      stack: stackId,
+      fill: true,
+      tension: 0.25,
+      pointRadius: 2
+    }};
+  }}
+
+  function buildCfdDatasets() {{
+    const split = D.cfd || {{}};
+    const out = [];
+    COLS.forEach(function(col) {{
+      if (col === "Acronimi done") {{
+        out.push(stackedCfdArea(
+          D.column_labels[col] || col,
+          split.done_senza_produzione || D.stacked[col],
+          D.colors[col],
+          "cfd"
+        ));
+        out.push(stackedCfdArea(
+          PROD_LABEL,
+          split.in_produzione || [],
+          PROD_COLOR,
+          "cfd"
+        ));
+      }} else {{
+        out.push(colDataset(col, "cfd"));
+      }}
+    }});
+    return out;
   }}
 
   new Chart(document.getElementById("chart-cfd"), {{
     type: "line",
     data: {{
       labels: axisLabels,
-      datasets: COLS.map(function(col) {{ return colDataset(col, "cfd"); }})
-        .concat([datasetInProduzioneLine()])
+      datasets: buildCfdDatasets()
     }},
     options: Object.assign({{}}, baseOpts, {{
       scales: {{
