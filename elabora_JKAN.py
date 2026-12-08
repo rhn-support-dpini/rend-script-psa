@@ -5030,41 +5030,6 @@ def _html_riquadri_acronimi_baseline(riepilogo):
     return "\n".join(blocchi)
 
 
-def _html_tabella_cfd_baseline(df, produzione_serie):
-    """Tabella snapshot colonne Kanban + In Produzione (sezione CFD)."""
-    cols_head = "".join(
-        f"<th>{html.escape(KANBAN_DISPLAY_LABELS[c])}</th>"
-        for c in KANBAN_SNAPSHOT_COLS
-    )
-    totali = somma_colonne_scope(df)
-    righe = []
-    for i, (_, row) in enumerate(df.iterrows()):
-        data_label = row["data"].strftime("%d/%m/%Y")
-        celle = [data_label]
-        celle += [str(int(row[col])) for col in KANBAN_SNAPSHOT_COLS]
-        prod = int(produzione_serie[i]) if i < len(produzione_serie) else 0
-        totale = int(totali.iloc[i])
-        celle.append(str(prod))
-        celle.append(str(totale))
-        righe.append(
-            "<tr>" + "".join(f"<td>{html.escape(c)}</td>" for c in celle) + "</tr>"
-        )
-    tbody = "\n".join(righe)
-    return f"""    <table class="cfd-table">
-      <thead>
-        <tr>
-          <th>Data</th>
-          {cols_head}
-          <th>{html.escape(PRODUZIONE_CHART_LABEL)}</th>
-          <th>Totale</th>
-        </tr>
-      </thead>
-      <tbody>
-{tbody}
-      </tbody>
-    </table>"""
-
-
 def _html_griglia_colonne_kanban_baseline():
     cards = []
     for i, col in enumerate(KANBAN_SNAPSHOT_COLS):
@@ -6070,7 +6035,6 @@ def genera_html_baseline_jboss(
     }
 
     chart_json = json.dumps(dati, ensure_ascii=False)
-    tabella_cfd_html = _html_tabella_cfd_baseline(df, produzione_serie)
     griglia_html = _html_griglia_colonne_kanban_baseline()
     js_colonne = _js_griglia_colonne_kanban_baseline()
     riquadri_html = _html_riquadri_acronimi_baseline(riepilogo_acronimi)
@@ -6152,16 +6116,6 @@ def genera_html_baseline_jboss(
     .chart-card h3 {{ margin: 0 0 .5rem; font-size: .95rem; font-weight: 600; }}
     .chart-wrap-col-lg {{ position: relative; height: 320px; }}
     .chart-card-full {{ margin-top: 0; }}
-    table.cfd-table {{
-      width: 100%; border-collapse: collapse; font-size: .85rem; margin-top: 1rem;
-    }}
-    table.cfd-table th, table.cfd-table td {{
-      border: 1px solid var(--border); padding: .4rem .5rem; text-align: center;
-    }}
-    table.cfd-table th {{ background: #f1f5f9; }}
-    table.cfd-table td:first-child, table.cfd-table th:first-child {{
-      text-align: left;
-    }}
   </style>
 </head>
 <body>
@@ -6198,7 +6152,6 @@ def genera_html_baseline_jboss(
     <h2>Cumulative Flow Diagram (CFD)</h2>
     <p class="sub">Aree impilate come le altre colonne Kanban; <b>Acronimi Done</b> è scissa tra completati non ancora in produzione e <b>In Produzione</b> (cumulativo da tag Produzione/Production, settimana ISO).</p>
     <div class="chart-wrap-lg"><canvas id="chart-cfd"></canvas></div>
-{tabella_cfd_html}
   </section>
 
   <section id="columns-all">
