@@ -4971,7 +4971,7 @@ BASELINE_JBOSS_HTML_INDICE_SEZIONI = (
     ("cfd", "Cumulative Flow Diagram (CFD)"),
     ("columns-all", "Evoluzione colonne Kanban"),
     ("columns-grid", "Evoluzione per colonna Kanban"),
-    ("scrum-pipeline", "Pipeline Scrum"),
+    ("scrum-pipeline", "Pipeline Scrum — non avviato / in delivery / completato / in Produzione"),
     ("burnup", "Burnup — Acronimi Done vs scope"),
     ("burndown", "Burndown — card rimanenti"),
     ("wip", "WIP — lavoro in corso"),
@@ -6039,9 +6039,6 @@ def genera_html_baseline_jboss(
     js_colonne = _js_griglia_colonne_kanban_baseline()
     riquadri_html = _html_riquadri_acronimi_baseline(riepilogo_acronimi)
     indice_html = _html_indice_sezioni_baseline_jboss()
-    produzione_lista = _html_acronimi_virgola(
-        (riepilogo_acronimi or {}).get("acronimi_in_produzione", [])
-    )
 
     now_str = datetime.now().strftime("%d/%m/%Y %H:%M")
     ultima = (
@@ -6144,19 +6141,18 @@ def genera_html_baseline_jboss(
 
   <section id="done-produzione">
     <h2>Acronimi Done e in Produzione</h2>
-    <p class="sub">Andamento cumulativo da storico snapshot (Done) e da data nel tag <b># Produzione -</b> / <b># Production -</b> (in Produzione), allineato alla settimana ISO di ciascuno snapshot.</p>
+    <p class="sub">Andamento cumulativo Done e messa in produzione rispetto al tempo.</p>
     <div class="chart-wrap-lg"><canvas id="chart-done-produzione"></canvas></div>
   </section>
 
   <section id="cfd">
     <h2>Cumulative Flow Diagram (CFD)</h2>
-    <p class="sub">Aree impilate come le altre colonne Kanban; <b>Acronimi Done</b> è scissa tra completati non ancora in produzione e <b>In Produzione</b> (cumulativo da tag Produzione/Production, settimana ISO).</p>
+    <p class="sub">Aree da colonne Kanban; <b>Acronimi Done</b> è scissa tra completati non ancora in produzione e <b>In Produzione</b>.</p>
     <div class="chart-wrap-lg"><canvas id="chart-cfd"></canvas></div>
   </section>
 
   <section id="columns-all">
     <h2>Evoluzione colonne Kanban</h2>
-    <p class="sub">Include la serie cumulativa <b>In Produzione</b> (data nel tag Produzione/Production).</p>
     <div class="chart-wrap-lg"><canvas id="chart-columns-all"></canvas></div>
   </section>
 
@@ -6168,20 +6164,19 @@ def genera_html_baseline_jboss(
   </section>
 
   <section id="scrum-pipeline">
-    <h2>Pipeline Scrum — non avviato / in delivery / completato</h2>
-    <p class="sub">Aggregazione per fase: analisi e backlog (upstream), lavorazione e test (delivery), acronimi completati. <b>In Produzione</b> (cumulativo da data nel tag Produzione/Production): {produzione_lista}.</p>
+    <h2>Pipeline Scrum — non avviato / in delivery / completato / in Produzione</h2>
+    <p class="sub">Aggregazione per fase: analisi e backlog, lavorazione e test, acronimi completati e in produzione.</p>
     <div class="chart-wrap"><canvas id="chart-scrum"></canvas></div>
   </section>
 
   <section id="burnup">
     <h2>Burnup — Acronimi Done vs scope</h2>
-    <p class="sub">Scope tracciato = somma di tutte le colonne. Linea <b>In Produzione</b>: cumulativo da tag Produzione/Production. Target card: {SCOPE_TOTALE_CARD}.</p>
+    <p class="sub">Scope tracciato = Numero concordato.</p>
     <div class="chart-wrap"><canvas id="chart-burnup"></canvas></div>
   </section>
 
   <section id="burndown">
     <h2>Burndown — card rimanenti vs target</h2>
-    <p class="sub">Rimanente completamento = target − Acronimi Done; rimanente messa in produzione = target − In Produzione. Linea tratteggiata: ideale lineare (Done).</p>
     <div class="chart-wrap"><canvas id="chart-burndown"></canvas></div>
   </section>
 
@@ -6269,6 +6264,12 @@ def genera_html_baseline_jboss(
     }};
   }}
 
+  function legendeSoloPrimaSerie(datasets) {{
+    return datasets.map(function(ds, index) {{
+      return Object.assign({{}}, ds, {{ hidden: index !== 0 }});
+    }});
+  }}
+
   function buildCfdDatasets() {{
     const split = D.cfd || {{}};
     const out = [];
@@ -6297,7 +6298,7 @@ def genera_html_baseline_jboss(
     type: "line",
     data: {{
       labels: axisLabels,
-      datasets: buildCfdDatasets()
+      datasets: legendeSoloPrimaSerie(buildCfdDatasets())
     }},
     options: Object.assign({{}}, baseOpts, {{
       scales: {{
@@ -6312,7 +6313,7 @@ def genera_html_baseline_jboss(
     type: "line",
     data: {{
       labels: axisLabels,
-      datasets: COLS.map(function(col) {{
+      datasets: legendeSoloPrimaSerie(COLS.map(function(col) {{
         return {{
           label: D.column_labels[col] || col,
           data: D.columns[col],
@@ -6322,7 +6323,7 @@ def genera_html_baseline_jboss(
           tension: 0.3,
           pointRadius: 3
         }};
-      }}).concat([datasetInProduzioneLine({{ borderDash: [5, 3] }})])
+      }}).concat([datasetInProduzioneLine({{ borderDash: [5, 3] }})]))
     }},
     options: Object.assign({{}}, baseOpts, {{
       plugins: {{ legend: {{ position: "bottom" }} }}
@@ -6333,7 +6334,7 @@ def genera_html_baseline_jboss(
     type: "line",
     data: {{
       labels: axisLabels,
-      datasets: [
+      datasets: legendeSoloPrimaSerie([
         {{
           label: "Acronimi Done",
           data: D.scrum.done,
@@ -6342,7 +6343,7 @@ def genera_html_baseline_jboss(
           fill: true, tension: 0.25, pointRadius: 4
         }},
         datasetInProduzioneArea()
-      ]
+      ])
     }},
     options: Object.assign({{}}, baseOpts, {{
       plugins: {{ legend: {{ position: "bottom" }} }}
@@ -6353,7 +6354,7 @@ def genera_html_baseline_jboss(
     type: "line",
     data: {{
       labels: axisLabels,
-      datasets: [
+      datasets: legendeSoloPrimaSerie([
         {{
           label: "Non avviato (Under analysis + Backlog)",
           data: D.scrum.not_started,
@@ -6376,7 +6377,7 @@ def genera_html_baseline_jboss(
           fill: true, tension: 0.25, pointRadius: 3
         }},
         datasetInProduzioneArea()
-      ]
+      ])
     }},
     options: baseOpts
   }});
@@ -6385,7 +6386,7 @@ def genera_html_baseline_jboss(
     type: "line",
     data: {{
       labels: axisLabels,
-      datasets: [
+      datasets: legendeSoloPrimaSerie([
         {{
           label: "Acronimi Done",
           data: D.burnup.done,
@@ -6410,7 +6411,7 @@ def genera_html_baseline_jboss(
           backgroundColor: "transparent",
           fill: false, tension: 0, pointRadius: 0
         }}
-      ]
+      ])
     }},
     options: baseOpts
   }});
@@ -6419,7 +6420,7 @@ def genera_html_baseline_jboss(
     type: "line",
     data: {{
       labels: axisLabels,
-      datasets: [
+      datasets: legendeSoloPrimaSerie([
         {{
           label: "Rimanente (target − Done)",
           data: D.burndown.remaining,
@@ -6442,7 +6443,7 @@ def genera_html_baseline_jboss(
           backgroundColor: "transparent",
           fill: false, tension: 0, pointRadius: 0
         }}
-      ]
+      ])
     }},
     options: baseOpts
   }});
