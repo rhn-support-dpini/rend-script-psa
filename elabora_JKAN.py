@@ -30,6 +30,9 @@ Output:
         grafici email per acronimo/settimana e, prima dello storico, un grafico per
         acronimo con email per settimana ISO (2026-W12 … corrente; esclusi mittenti
         in ignora.addr / other.addr, senza indirizzi in grafico).
+    <input>-baseline-JBoss.html — report sintetico innalzamento baseline JBoss
+        (riepilogo acronimi per colonna, lavorato/attesa Done, CFD, colonne Kanban,
+        pipeline Scrum con Produzione, burnup/burndown senza stime di fine, WIP).
     Le righe Description con prefisso "#" generano sotto-righe da colonna X (TAG Temporali);
     A–R (+ Description in AA) sono merge verticali per Title, con bordo rosso pastello per card.
     K (InizioLavorazione(gg)): giorni dal tag "# Inizio Attivita'" a oggi, se presente.
@@ -498,6 +501,12 @@ def percorso_html_da_xlsx(xlsx_path):
     """Report HTML omonimo del file Excel prodotto (.xlsx → .html)."""
     base, _ = os.path.splitext(xlsx_path)
     return base + ".html"
+
+
+def percorso_html_baseline_jboss_da_xlsx(xlsx_path):
+    """Report HTML innalzamento baseline JBoss (.xlsx → -baseline-JBoss.html)."""
+    base, _ = os.path.splitext(xlsx_path)
+    return base + "-baseline-JBoss.html"
 
 
 def percorso_export_data_doc_da_xlsx(xlsx_path):
@@ -3596,6 +3605,20 @@ def conteggio_card_new_to_be_verified(card):
     )
 
 
+def acronimi_done_con_tag_produzione(card):
+    """Card in colonna Acronimi done con tag # Production / # Produzione in Description."""
+    risultato = []
+    for record in card:
+        if classifica_colonna_kanban(record.get("Status", "")) != "Acronimi done":
+            continue
+        tag_descr = estrai_tag_temporali(record.get("Description", ""))
+        if not any(is_tag_production(t) for t in tag_descr):
+            continue
+        title = normalizza_testo(record.get("Title", "")) or "(senza title)"
+        risultato.append(title)
+    return sorted(set(risultato))
+
+
 def riepilogo_acronimi_scope(card):
     """Target, concordati (scope Kanban), in verifica, gap e liste acronimi per verifica."""
     conteggi, _ = conteggio_per_colonna_kanban(card)
@@ -3639,6 +3662,7 @@ def riepilogo_acronimi_scope(card):
         "status_per_colonna": {
             col: dict(status_per_colonna[col]) for col in KANBAN_SNAPSHOT_COLS
         },
+        "acronimi_in_produzione": acronimi_done_con_tag_produzione(card),
     }
 
 
@@ -4883,6 +4907,110 @@ def _html_indice_sezioni_jkan():
   </nav>"""
 
 
+BASELINE_JBOSS_HTML_INDICE_SEZIONI = (
+    ("acronimi-scope", "Riepilogo acronimi"),
+    ("lavorato-attesa-done", "Rapporto lavorato e attesa — Acronimi Done"),
+    ("cfd", "Cumulative Flow Diagram (CFD)"),
+    ("columns-all", "Evoluzione colonne Kanban"),
+    ("columns-grid", "Evoluzione per colonna Kanban"),
+    ("scrum-pipeline", "Pipeline Scrum"),
+    ("burnup", "Burnup — Acronimi Done vs scope"),
+    ("burndown", "Burndown — card rimanenti"),
+    ("wip", "WIP — lavoro in corso"),
+)
+
+BASELINE_JBOSS_ACRONIMI_RIQUADRI = (
+    ("scope", "acronimi_concordati"),
+    ("Backlog", "backlog"),
+    ("In progress", "in progress"),
+    ("Waiting for fabric", "waiting for fab."),
+    ("Fab. Test in progress", "Fab test in progress"),
+    ("Acronimi Done", "Acronimi done"),
+)
+
+
+def _html_indice_sezioni_baseline_jboss():
+    righe = "\n".join(
+        f'      <li><a href="#{html.escape(sezione_id)}">'
+        f"{html.escape(etichetta)}</a></li>"
+        for sezione_id, etichetta in BASELINE_JBOSS_HTML_INDICE_SEZIONI
+    )
+    return f"""  <nav class="page-index" aria-label="Indice contenuti">
+    <p class="page-index-heading">Indice</p>
+    <ul>
+{righe}
+    </ul>
+  </nav>"""
+
+
+def _html_riquadri_acronimi_baseline(riepilogo):
+    """Riquadri scope e colonne Kanban + Produzione (Done con tag)."""
+    if not riepilogo:
+        return ""
+    per_colonna = riepilogo.get("acronimi_per_colonna", {})
+    blocchi = []
+    for titolo, chiave in BASELINE_JBOSS_ACRONIMI_RIQUADRI:
+        if chiave == "acronimi_concordati":
+            acronimi = riepilogo.get("acronimi_concordati", [])
+        else:
+            acronimi = per_colonna.get(chiave, [])
+        n = len(acronimi)
+        lista = _html_acronimi_virgola(acronimi)
+        blocchi.append(
+            f'    <div class="kpi"><b>{n}</b><span>'
+            f"{html.escape(titolo)}<br><small>Acronimi ({n}): {lista}</small>"
+            f"</span></div>"
+        )
+    prod = riepilogo.get("acronimi_in_produzione", [])
+    n_prod = len(prod)
+    blocchi.append(
+        f'    <div class="kpi"><b>{n_prod}</b><span>'
+        f"Produzione (Done con tag)<br><small>"
+        f"Acronimi ({n_prod}): {_html_acronimi_virgola(prod)}</small>"
+        f"</span></div>"
+    )
+    return "\n".join(blocchi)
+
+
+def _html_griglia_colonne_kanban_baseline():
+    cards = []
+    for i, col in enumerate(KANBAN_SNAPSHOT_COLS):
+        label = KANBAN_DISPLAY_LABELS[col]
+        cards.append(
+            f'    <div class="chart-card chart-card-col-lg">\n'
+            f'      <h3>{label}</h3>\n'
+            f'      <div class="chart-wrap-col-lg">'
+            f'<canvas id="chart-col-{i}"></canvas></div>\n'
+            f'    </div>'
+        )
+    return "\n".join(cards)
+
+
+def _js_griglia_colonne_kanban_baseline():
+    blocks = []
+    for i, col in enumerate(KANBAN_SNAPSHOT_COLS):
+        label = json.dumps(KANBAN_DISPLAY_LABELS[col], ensure_ascii=False)
+        color = json.dumps(KANBAN_CHART_COLORS[col])
+        fill = json.dumps(KANBAN_CHART_FILL[col])
+        key = json.dumps(col, ensure_ascii=False)
+        blocks.append(f"""
+  new Chart(document.getElementById("chart-col-{i}"), {{
+    type: "line",
+    data: {{
+      labels: axisLabels,
+      datasets: [{{
+        label: {label},
+        data: D.columns[{key}],
+        borderColor: {color},
+        backgroundColor: {fill},
+        fill: true, tension: 0.3, pointRadius: 4
+      }}]
+    }},
+    options: baseOptsCol
+  }});""")
+    return "".join(blocks)
+
+
 def _js_griglia_colonne_kanban():
     """JavaScript: grafici linea per singola colonna Kanban."""
     blocks = []
@@ -5794,10 +5922,453 @@ def genera_html_jkan(
         f.write(html)
 
 
+def genera_html_baseline_jboss(
+    df,
+    html_path,
+    data_ultimo_snapshot=None,
+    riepilogo_acronimi=None,
+    riepilogo_stima=None,
+):
+    """Report HTML sintetico innalzamento baseline JBoss (sezioni richieste dal cliente)."""
+    if df.empty:
+        return
+
+    dati = _dati_grafici_jkan(df)
+    dati["stima"] = _dati_stima_ore_grafici(riepilogo_stima or [])
+    n_prod = len((riepilogo_acronimi or {}).get("acronimi_in_produzione", []))
+    n_snap = len(df)
+    produzione_serie = [None] * max(n_snap - 1, 0) + [n_prod] if n_snap else []
+    dati["scrum"]["produzione"] = produzione_serie
+
+    chart_json = json.dumps(dati, ensure_ascii=False)
+    griglia_html = _html_griglia_colonne_kanban_baseline()
+    js_colonne = _js_griglia_colonne_kanban_baseline()
+    riquadri_html = _html_riquadri_acronimi_baseline(riepilogo_acronimi)
+    indice_html = _html_indice_sezioni_baseline_jboss()
+    produzione_lista = _html_acronimi_virgola(
+        (riepilogo_acronimi or {}).get("acronimi_in_produzione", [])
+    )
+
+    now_str = datetime.now().strftime("%d/%m/%Y %H:%M")
+    ultima = (
+        data_ultimo_snapshot.strftime("%d/%m/%Y")
+        if data_ultimo_snapshot
+        else df["data"].iloc[-1].strftime("%d/%m/%Y")
+    )
+
+    html = f"""<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Report attivita' di innalzamento baseline JBoss</title>
+  <style>
+    :root {{
+      --bg: #f8fafc; --card: #fff; --text: #1e293b; --muted: #64748b;
+      --accent: #1a56db; --border: #e2e8f0;
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0; font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.5;
+    }}
+    main {{ max-width: 1200px; margin: 0 auto; padding: 1.5rem 1rem 3rem; }}
+    h1 {{ margin: 0 0 .25rem; font-size: 1.6rem; }}
+    .sub {{ color: var(--muted); margin: 0 0 1rem; font-size: .92rem; }}
+    section {{
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.25rem;
+      scroll-margin-top: .75rem;
+    }}
+    section h2 {{ margin: 0 0 .75rem; font-size: 1.1rem; }}
+    .page-index {{
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 8px; padding: .75rem 1rem 1rem; margin: 0 0 1.25rem;
+    }}
+    .page-index-heading {{
+      margin: 0 0 .5rem; font-size: .95rem; font-weight: 600;
+    }}
+    .page-index ul {{
+      margin: 0; padding: 0; list-style: none;
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: .35rem .75rem;
+    }}
+    .page-index a {{
+      color: var(--accent); text-decoration: none; font-size: .9rem;
+    }}
+    .page-index a:hover {{ text-decoration: underline; }}
+    .kpis {{
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: .75rem; margin-bottom: .5rem;
+    }}
+    .kpi {{
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 8px; padding: .85rem 1rem;
+    }}
+    .kpi b {{ display: block; font-size: 1.35rem; color: var(--accent); }}
+    .kpi span {{ font-size: .85rem; color: var(--muted); }}
+    .kpi span small {{ display: block; margin-top: .35rem; font-size: .78rem; line-height: 1.35; }}
+    .chart-wrap {{ position: relative; height: 340px; }}
+    .chart-wrap-lg {{ position: relative; height: 400px; }}
+    .chart-wrap-ratio-all {{ position: relative; width: 100%; min-height: 360px; }}
+    .chart-grid-col-lg {{
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+      gap: 1rem;
+    }}
+    .chart-card {{
+      border: 1px solid var(--border); border-radius: 6px; padding: .75rem;
+      background: #fafbfc;
+    }}
+    .chart-card h3 {{ margin: 0 0 .5rem; font-size: .95rem; font-weight: 600; }}
+    .chart-wrap-col-lg {{ position: relative; height: 320px; }}
+    .chart-card-full {{ margin-top: 0; }}
+  </style>
+</head>
+<body>
+<main>
+  <h1>Report attivita' di innalzamento baseline JBoss</h1>
+{indice_html}
+  <p class="sub">Generato il {now_str} · ultimo snapshot: {ultima}</p>
+
+  <section id="acronimi-scope">
+    <h2>Riepilogo acronimi</h2>
+    <div class="kpis">
+{riquadri_html}
+    </div>
+  </section>
+
+  <section id="lavorato-attesa-done">
+    <h2>Rapporto lavorato e attesa</h2>
+    <div class="chart-card chart-card-full">
+      <h3>Rapporto lavorato (V) e attesa (K) — Acronimi Done</h3>
+      <p class="sub">Per ogni card completata: quota ore lavorate (col. V) e in attesa (col. K) sul totale V+K. Tooltip con valori in ore.</p>
+      <div class="chart-wrap-ratio-all" id="chart-lavorato-attesa-done-wrap">
+        <canvas id="chart-lavorato-attesa-done"></canvas>
+      </div>
+    </div>
+  </section>
+
+  <section id="cfd">
+    <h2>Cumulative Flow Diagram (CFD)</h2>
+    <div class="chart-wrap-lg"><canvas id="chart-cfd"></canvas></div>
+  </section>
+
+  <section id="columns-all">
+    <h2>Evoluzione colonne Kanban</h2>
+    <div class="chart-wrap-lg"><canvas id="chart-columns-all"></canvas></div>
+  </section>
+
+  <section id="columns-grid">
+    <h2>Evoluzione per colonna Kanban</h2>
+    <div class="chart-grid-col-lg">
+{griglia_html}
+    </div>
+  </section>
+
+  <section id="scrum-pipeline">
+    <h2>Pipeline Scrum — non avviato / in delivery / completato</h2>
+    <p class="sub">Aggregazione per fase: analisi e backlog (upstream), lavorazione e test (delivery), acronimi completati. Acronimi in <b>Produzione</b> (Done con tag Production/Produzione, snapshot corrente): {produzione_lista}.</p>
+    <div class="chart-wrap"><canvas id="chart-scrum"></canvas></div>
+  </section>
+
+  <section id="burnup">
+    <h2>Burnup — Acronimi Done vs scope</h2>
+    <p class="sub">Scope tracciato = somma di tutte le colonne. Linea tratteggiata: target {SCOPE_TOTALE_CARD} card.</p>
+    <div class="chart-wrap"><canvas id="chart-burnup"></canvas></div>
+  </section>
+
+  <section id="burndown">
+    <h2>Burndown — card rimanenti vs target</h2>
+    <p class="sub">Rimanente = target {SCOPE_TOTALE_CARD} − Acronimi Done. Linea tratteggiata: andamento ideale lineare dal primo all'ultimo snapshot.</p>
+    <div class="chart-wrap"><canvas id="chart-burndown"></canvas></div>
+  </section>
+
+  <section id="wip">
+    <h2>WIP — lavoro in corso</h2>
+    <p class="sub">In progress + Waiting for fabric + Fab. Test in progress.</p>
+    <div class="chart-wrap"><canvas id="chart-wip"></canvas></div>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+<script>
+(function() {{
+  const D = {chart_json};
+  const COLS = {json.dumps(KANBAN_SNAPSHOT_COLS, ensure_ascii=False)};
+  const axisLabels = D.dates.map(function(d, i) {{ return [d, D.weeks[i]]; }});
+  const baseOpts = {{
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: {{ legend: {{ position: "top" }} }},
+    scales: {{
+      x: {{ ticks: {{ maxRotation: 0, autoSkip: true }} }},
+      y: {{ beginAtZero: true, ticks: {{ precision: 0 }} }}
+    }}
+  }};
+  const baseOptsCol = Object.assign({{}}, baseOpts, {{
+    plugins: {{ legend: {{ position: "bottom" }} }}
+  }});
+
+  function colDataset(col, stackId) {{
+    return {{
+      label: D.column_labels[col] || col,
+      data: D.stacked[col],
+      borderColor: D.colors[col],
+      backgroundColor: D.colors[col],
+      stack: stackId,
+      fill: true,
+      tension: 0.25,
+      pointRadius: 2
+    }};
+  }}
+
+  new Chart(document.getElementById("chart-cfd"), {{
+    type: "line",
+    data: {{
+      labels: axisLabels,
+      datasets: COLS.map(function(col) {{ return colDataset(col, "cfd"); }})
+    }},
+    options: Object.assign({{}}, baseOpts, {{
+      scales: {{
+        x: {{ stacked: true, ticks: {{ maxRotation: 0, autoSkip: true }} }},
+        y: {{ stacked: true, beginAtZero: true, ticks: {{ precision: 0 }} }}
+      }},
+      plugins: {{ legend: {{ position: "bottom" }} }}
+    }})
+  }});
+
+  new Chart(document.getElementById("chart-columns-all"), {{
+    type: "line",
+    data: {{
+      labels: axisLabels,
+      datasets: COLS.map(function(col) {{
+        return {{
+          label: D.column_labels[col] || col,
+          data: D.columns[col],
+          borderColor: D.colors[col],
+          backgroundColor: "transparent",
+          fill: false,
+          tension: 0.3,
+          pointRadius: 3
+        }};
+      }})
+    }},
+    options: Object.assign({{}}, baseOpts, {{
+      plugins: {{ legend: {{ position: "bottom" }} }}
+    }})
+  }});
+
+  new Chart(document.getElementById("chart-scrum"), {{
+    type: "line",
+    data: {{
+      labels: axisLabels,
+      datasets: [
+        {{
+          label: "Non avviato (Under analysis + Backlog)",
+          data: D.scrum.not_started,
+          borderColor: "#6366f1",
+          backgroundColor: "rgba(99,102,241,0.12)",
+          fill: true, tension: 0.25, pointRadius: 3
+        }},
+        {{
+          label: "In delivery (WIP)",
+          data: D.scrum.in_delivery,
+          borderColor: "#1a56db",
+          backgroundColor: "rgba(26,86,219,0.12)",
+          fill: true, tension: 0.25, pointRadius: 3
+        }},
+        {{
+          label: "Acronimi Done",
+          data: D.scrum.done,
+          borderColor: "#10b981",
+          backgroundColor: "rgba(16,185,129,0.12)",
+          fill: true, tension: 0.25, pointRadius: 3
+        }},
+        {{
+          label: "Produzione (tag su Done, snapshot corrente)",
+          data: D.scrum.produzione || [],
+          borderColor: "#047857",
+          backgroundColor: "rgba(4,120,87,0.15)",
+          fill: true, tension: 0.25, pointRadius: 4, spanGaps: true
+        }}
+      ]
+    }},
+    options: baseOpts
+  }});
+
+  new Chart(document.getElementById("chart-burnup"), {{
+    type: "line",
+    data: {{
+      labels: axisLabels,
+      datasets: [
+        {{
+          label: "Acronimi Done",
+          data: D.burnup.done,
+          borderColor: "#10b981",
+          backgroundColor: "rgba(16,185,129,0.15)",
+          fill: true, tension: 0.25, pointRadius: 4
+        }},
+        {{
+          label: "Scope tracciato",
+          data: D.burnup.scope,
+          borderColor: "#64748b",
+          borderDash: [6, 4],
+          backgroundColor: "transparent",
+          fill: false, tension: 0.25, pointRadius: 3
+        }},
+        {{
+          label: "Target card ({SCOPE_TOTALE_CARD})",
+          data: D.burnup.target,
+          borderColor: "#cbd5e1",
+          borderDash: [2, 4],
+          backgroundColor: "transparent",
+          fill: false, tension: 0, pointRadius: 0
+        }}
+      ]
+    }},
+    options: baseOpts
+  }});
+
+  new Chart(document.getElementById("chart-burndown"), {{
+    type: "line",
+    data: {{
+      labels: axisLabels,
+      datasets: [
+        {{
+          label: "Rimanente (target − Done)",
+          data: D.burndown.remaining,
+          borderColor: "#ef4444",
+          backgroundColor: "rgba(239,68,68,0.12)",
+          fill: true, tension: 0.25, pointRadius: 4
+        }},
+        {{
+          label: "Ideale lineare",
+          data: D.burndown.ideal,
+          borderColor: "#94a3b8",
+          borderDash: [6, 4],
+          backgroundColor: "transparent",
+          fill: false, tension: 0, pointRadius: 0
+        }}
+      ]
+    }},
+    options: baseOpts
+  }});
+
+  new Chart(document.getElementById("chart-wip"), {{
+    type: "line",
+    data: {{
+      labels: axisLabels,
+      datasets: [{{
+        label: "WIP",
+        data: D.wip,
+        borderColor: "#1a56db",
+        backgroundColor: "rgba(26,86,219,0.12)",
+        fill: true, tension: 0.25, pointRadius: 4
+      }}]
+    }},
+    options: baseOpts
+  }});
+
+  (function() {{
+    const S = D.stima || {{}};
+    function impostaAltezzaGraficoAcronimi(wrapEl, n) {{
+      if (wrapEl) {{
+        wrapEl.style.height = Math.max(400, n * 30) + "px";
+      }}
+    }}
+    function chartLavoratoAttesa(wrapEl, canvasId, block) {{
+      const labels = block.labels || [];
+      impostaAltezzaGraficoAcronimi(wrapEl, labels.length);
+      const lav = (block.lavorato || []).map(function(v) {{
+        return v === null || v === undefined ? 0 : v;
+      }});
+      const att = (block.attesa || []).map(function(v, i) {{
+        if (block.lavorato[i] === null || block.lavorato[i] === undefined) {{
+          return 0;
+        }}
+        return v === null || v === undefined ? 0 : v;
+      }});
+      new Chart(document.getElementById(canvasId), {{
+        type: "bar",
+        data: {{
+          labels: labels,
+          datasets: [
+            {{
+              label: "Rapporto lavorato (V)",
+              data: lav,
+              backgroundColor: "rgba(26,86,219,0.78)",
+              stack: "vk"
+            }},
+            {{
+              label: "Rapporto attesa (K)",
+              data: att,
+              backgroundColor: "rgba(245,158,11,0.85)",
+              stack: "vk"
+            }}
+          ]
+        }},
+        options: Object.assign({{}}, baseOpts, {{
+          indexAxis: "y",
+          plugins: {{
+            legend: {{ position: "top" }},
+            tooltip: {{
+              callbacks: {{
+                label: function(ctx) {{
+                  const pct = Math.round((ctx.raw || 0) * 1000) / 10;
+                  return ctx.dataset.label + ": " + pct + "%";
+                }},
+                afterBody: function(items) {{
+                  if (!items.length) {{
+                    return "";
+                  }}
+                  const i = items[0].dataIndex;
+                  const v = block.ore_lavorate[i];
+                  const k = block.ore_attesa[i];
+                  const vTxt = v === null || v === undefined ? "n/d" : v + " h";
+                  const kTxt = k === null || k === undefined ? "n/d" : k + " h";
+                  return "V = " + vTxt + ", K = " + kTxt;
+                }}
+              }}
+            }}
+          }},
+          scales: {{
+            x: {{
+              stacked: true,
+              min: 0,
+              max: 1,
+              title: {{ display: true, text: "Quota su V+K" }},
+              ticks: {{
+                callback: function(v) {{ return Math.round(v * 100) + "%"; }}
+              }}
+            }},
+            y: {{
+              stacked: true,
+              ticks: {{ autoSkip: false, font: {{ size: 11 }} }}
+            }}
+          }}
+        }})
+      }});
+    }}
+    chartLavoratoAttesa(
+      document.getElementById("chart-lavorato-attesa-done-wrap"),
+      "chart-lavorato-attesa-done",
+      S.lavorato_attesa_done || {{}}
+    );
+  }})();
+{js_colonne}
+}})();
+</script>
+</body>
+</html>"""
+
+    with open(html_path, "w", encoding="utf-8") as f:
+        f.write(html)
+
+
 def elabora(input_csv):
     input_path = os.path.abspath(risolvi_percorso_input(input_csv))
     output_path = percorso_output_da_csv(input_path)
     html_path = percorso_html_da_xlsx(output_path)
+    html_baseline_path = percorso_html_baseline_jboss_da_xlsx(output_path)
 
     if not os.path.exists(input_path):
         raise FileNotFoundError(f"File di input non trovato: {input_path}")
@@ -5828,6 +6399,13 @@ def elabora(input_csv):
         riepilogo_stima=riepilogo_stima,
         finestre_attivita=finestre_attivita,
     )
+    genera_html_baseline_jboss(
+        df_storico,
+        html_baseline_path,
+        data_ultimo_snapshot=data_snapshot,
+        riepilogo_acronimi=riepilogo_acronimi,
+        riepilogo_stima=riepilogo_stima,
+    )
 
     righe_output = len(espandi_card_con_tag(card))
     print(f"Sezioni kanban: {sezioni}")
@@ -5847,6 +6425,7 @@ def elabora(input_csv):
         f"Excel «{EMAIL_MITTENTI_SHEET}»={n_grafici_email}, HTML={n_html_mittente}."
     )
     print(f"Output HTML: {html_path}")
+    print(f"Output HTML baseline JBoss: {html_baseline_path}")
     print(f"Output documento exportData: {doc_export_path}")
     print(f"Snapshot {data_snapshot.isoformat()}: {dict(conteggi)}")
     if non_mappate:
