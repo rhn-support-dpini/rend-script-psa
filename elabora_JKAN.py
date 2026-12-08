@@ -148,6 +148,9 @@ KANBAN_CHART_FILL = {
     col: f"rgba({int(KANBAN_CHART_COLORS[col][1:3], 16)},{int(KANBAN_CHART_COLORS[col][3:5], 16)},{int(KANBAN_CHART_COLORS[col][5:7], 16)},0.15)"
     for col in KANBAN_SNAPSHOT_COLS
 }
+PRODUZIONE_CHART_COLOR = "#047857"
+PRODUZIONE_CHART_FILL = "rgba(4,120,87,0.15)"
+PRODUZIONE_CHART_LABEL = "In Produzione"
 DB_JKAN_HEADERS = ["data"] + KANBAN_SNAPSHOT_COLS
 WIP_SNAPSHOT_COLS = [
     "in progress",
@@ -5012,6 +5015,41 @@ def _html_riquadri_acronimi_baseline(riepilogo):
     return "\n".join(blocchi)
 
 
+def _html_tabella_cfd_baseline(df, produzione_serie):
+    """Tabella snapshot colonne Kanban + In Produzione (sezione CFD)."""
+    cols_head = "".join(
+        f"<th>{html.escape(KANBAN_DISPLAY_LABELS[c])}</th>"
+        for c in KANBAN_SNAPSHOT_COLS
+    )
+    totali = somma_colonne_scope(df)
+    righe = []
+    for i, (_, row) in enumerate(df.iterrows()):
+        data_label = row["data"].strftime("%d/%m/%Y")
+        celle = [data_label]
+        celle += [str(int(row[col])) for col in KANBAN_SNAPSHOT_COLS]
+        prod = int(produzione_serie[i]) if i < len(produzione_serie) else 0
+        totale = int(totali.iloc[i])
+        celle.append(str(prod))
+        celle.append(str(totale))
+        righe.append(
+            "<tr>" + "".join(f"<td>{html.escape(c)}</td>" for c in celle) + "</tr>"
+        )
+    tbody = "\n".join(righe)
+    return f"""    <table class="cfd-table">
+      <thead>
+        <tr>
+          <th>Data</th>
+          {cols_head}
+          <th>{html.escape(PRODUZIONE_CHART_LABEL)}</th>
+          <th>Totale</th>
+        </tr>
+      </thead>
+      <tbody>
+{tbody}
+      </tbody>
+    </table>"""
+
+
 def _html_griglia_colonne_kanban_baseline():
     cards = []
     for i, col in enumerate(KANBAN_SNAPSHOT_COLS):
@@ -5023,6 +5061,13 @@ def _html_griglia_colonne_kanban_baseline():
             f'<canvas id="chart-col-{i}"></canvas></div>\n'
             f'    </div>'
         )
+    cards.append(
+        '    <div class="chart-card chart-card-col-lg">\n'
+        f'      <h3>{html.escape(PRODUZIONE_CHART_LABEL)}</h3>\n'
+        '      <div class="chart-wrap-col-lg">'
+        '<canvas id="chart-col-produzione"></canvas></div>\n'
+        "    </div>"
+    )
     return "\n".join(cards)
 
 
@@ -5043,6 +5088,24 @@ def _js_griglia_colonne_kanban_baseline():
         data: D.columns[{key}],
         borderColor: {color},
         backgroundColor: {fill},
+        fill: true, tension: 0.3, pointRadius: 4
+      }}]
+    }},
+    options: baseOptsCol
+  }});""")
+    prod_label = json.dumps(PRODUZIONE_CHART_LABEL, ensure_ascii=False)
+    prod_color = json.dumps(PRODUZIONE_CHART_COLOR)
+    prod_fill = json.dumps(PRODUZIONE_CHART_FILL)
+    blocks.append(f"""
+  new Chart(document.getElementById("chart-col-produzione"), {{
+    type: "line",
+    data: {{
+      labels: axisLabels,
+      datasets: [{{
+        label: {prod_label},
+        data: (D.produzione && D.produzione.cumulativa) ? D.produzione.cumulativa : [],
+        borderColor: {prod_color},
+        backgroundColor: {prod_fill},
         fill: true, tension: 0.3, pointRadius: 4
       }}]
     }},
@@ -5979,8 +6042,13 @@ def genera_html_baseline_jboss(
     produzione_serie = serie_cumulativa_in_produzione_per_snapshot(df, card or [])
     dati["scrum"]["produzione"] = produzione_serie
     dati["produzione"] = {"cumulativa": produzione_serie}
+    dati["burnup"]["produzione"] = produzione_serie
+    dati["burndown"]["remaining_produzione"] = [
+        SCOPE_TOTALE_CARD - int(n) for n in produzione_serie
+    ]
 
     chart_json = json.dumps(dati, ensure_ascii=False)
+    tabella_cfd_html = _html_tabella_cfd_baseline(df, produzione_serie)
     griglia_html = _html_griglia_colonne_kanban_baseline()
     js_colonne = _js_griglia_colonne_kanban_baseline()
     riquadri_html = _html_riquadri_acronimi_baseline(riepilogo_acronimi)
@@ -6062,6 +6130,16 @@ def genera_html_baseline_jboss(
     .chart-card h3 {{ margin: 0 0 .5rem; font-size: .95rem; font-weight: 600; }}
     .chart-wrap-col-lg {{ position: relative; height: 320px; }}
     .chart-card-full {{ margin-top: 0; }}
+    table.cfd-table {{
+      width: 100%; border-collapse: collapse; font-size: .85rem; margin-top: 1rem;
+    }}
+    table.cfd-table th, table.cfd-table td {{
+      border: 1px solid var(--border); padding: .4rem .5rem; text-align: center;
+    }}
+    table.cfd-table th {{ background: #f1f5f9; }}
+    table.cfd-table td:first-child, table.cfd-table th:first-child {{
+      text-align: left;
+    }}
   </style>
 </head>
 <body>
@@ -6096,11 +6174,14 @@ def genera_html_baseline_jboss(
 
   <section id="cfd">
     <h2>Cumulative Flow Diagram (CFD)</h2>
+    <p class="sub">Aree impilate: colonne Kanban da storico snapshot. Linea <b>In Produzione</b>: cumulativo da data nel tag Produzione/Production (settimana ISO).</p>
     <div class="chart-wrap-lg"><canvas id="chart-cfd"></canvas></div>
+{tabella_cfd_html}
   </section>
 
   <section id="columns-all">
     <h2>Evoluzione colonne Kanban</h2>
+    <p class="sub">Include la serie cumulativa <b>In Produzione</b> (data nel tag Produzione/Production).</p>
     <div class="chart-wrap-lg"><canvas id="chart-columns-all"></canvas></div>
   </section>
 
@@ -6119,13 +6200,13 @@ def genera_html_baseline_jboss(
 
   <section id="burnup">
     <h2>Burnup — Acronimi Done vs scope</h2>
-    <p class="sub">Scope tracciato = somma di tutte le colonne. Linea tratteggiata: target {SCOPE_TOTALE_CARD} card.</p>
+    <p class="sub">Scope tracciato = somma di tutte le colonne. Linea <b>In Produzione</b>: cumulativo da tag Produzione/Production. Target card: {SCOPE_TOTALE_CARD}.</p>
     <div class="chart-wrap"><canvas id="chart-burnup"></canvas></div>
   </section>
 
   <section id="burndown">
     <h2>Burndown — card rimanenti vs target</h2>
-    <p class="sub">Rimanente = target {SCOPE_TOTALE_CARD} − Acronimi Done. Linea tratteggiata: andamento ideale lineare dal primo all'ultimo snapshot.</p>
+    <p class="sub">Rimanente completamento = target − Acronimi Done; rimanente messa in produzione = target − In Produzione. Linea tratteggiata: ideale lineare (Done).</p>
     <div class="chart-wrap"><canvas id="chart-burndown"></canvas></div>
   </section>
 
@@ -6154,6 +6235,39 @@ def genera_html_baseline_jboss(
     plugins: {{ legend: {{ position: "bottom" }} }}
   }});
 
+  const serieInProduzione = (D.produzione && D.produzione.cumulativa)
+    ? D.produzione.cumulativa
+    : (D.scrum.produzione || []);
+  const PROD_COLOR = {json.dumps(PRODUZIONE_CHART_COLOR)};
+  const PROD_FILL = {json.dumps(PRODUZIONE_CHART_FILL)};
+  const PROD_LABEL = {json.dumps(PRODUZIONE_CHART_LABEL, ensure_ascii=False)};
+
+  function datasetInProduzioneLine(extra) {{
+    return Object.assign({{
+      label: PROD_LABEL,
+      data: serieInProduzione,
+      borderColor: PROD_COLOR,
+      backgroundColor: "transparent",
+      fill: false,
+      tension: 0.25,
+      pointRadius: 4,
+      borderWidth: 2.5,
+      order: 0
+    }}, extra || {{}});
+  }}
+
+  function datasetInProduzioneArea(extra) {{
+    return Object.assign({{
+      label: PROD_LABEL,
+      data: serieInProduzione,
+      borderColor: PROD_COLOR,
+      backgroundColor: PROD_FILL,
+      fill: true,
+      tension: 0.25,
+      pointRadius: 4
+    }}, extra || {{}});
+  }}
+
   function colDataset(col, stackId) {{
     return {{
       label: D.column_labels[col] || col,
@@ -6163,7 +6277,8 @@ def genera_html_baseline_jboss(
       stack: stackId,
       fill: true,
       tension: 0.25,
-      pointRadius: 2
+      pointRadius: 2,
+      order: 1
     }};
   }}
 
@@ -6172,6 +6287,7 @@ def genera_html_baseline_jboss(
     data: {{
       labels: axisLabels,
       datasets: COLS.map(function(col) {{ return colDataset(col, "cfd"); }})
+        .concat([datasetInProduzioneLine()])
     }},
     options: Object.assign({{}}, baseOpts, {{
       scales: {{
@@ -6196,16 +6312,12 @@ def genera_html_baseline_jboss(
           tension: 0.3,
           pointRadius: 3
         }};
-      }})
+      }}).concat([datasetInProduzioneLine({{ borderDash: [5, 3] }})])
     }},
     options: Object.assign({{}}, baseOpts, {{
       plugins: {{ legend: {{ position: "bottom" }} }}
     }})
   }});
-
-  const serieInProduzione = (D.produzione && D.produzione.cumulativa)
-    ? D.produzione.cumulativa
-    : (D.scrum.produzione || []);
 
   new Chart(document.getElementById("chart-done-produzione"), {{
     type: "line",
@@ -6219,13 +6331,7 @@ def genera_html_baseline_jboss(
           backgroundColor: "rgba(16,185,129,0.12)",
           fill: true, tension: 0.25, pointRadius: 4
         }},
-        {{
-          label: "In Produzione",
-          data: serieInProduzione,
-          borderColor: "#047857",
-          backgroundColor: "rgba(4,120,87,0.15)",
-          fill: true, tension: 0.25, pointRadius: 4
-        }}
+        datasetInProduzioneArea()
       ]
     }},
     options: Object.assign({{}}, baseOpts, {{
@@ -6259,13 +6365,7 @@ def genera_html_baseline_jboss(
           backgroundColor: "rgba(16,185,129,0.12)",
           fill: true, tension: 0.25, pointRadius: 3
         }},
-        {{
-          label: "In Produzione",
-          data: serieInProduzione,
-          borderColor: "#047857",
-          backgroundColor: "rgba(4,120,87,0.15)",
-          fill: true, tension: 0.25, pointRadius: 4
-        }}
+        datasetInProduzioneArea()
       ]
     }},
     options: baseOpts
@@ -6283,6 +6383,7 @@ def genera_html_baseline_jboss(
           backgroundColor: "rgba(16,185,129,0.15)",
           fill: true, tension: 0.25, pointRadius: 4
         }},
+        datasetInProduzioneArea(),
         {{
           label: "Scope tracciato",
           data: D.burnup.scope,
@@ -6314,6 +6415,13 @@ def genera_html_baseline_jboss(
           data: D.burndown.remaining,
           borderColor: "#ef4444",
           backgroundColor: "rgba(239,68,68,0.12)",
+          fill: true, tension: 0.25, pointRadius: 4
+        }},
+        {{
+          label: "Rimanente (target − In Produzione)",
+          data: D.burndown.remaining_produzione || [],
+          borderColor: PROD_COLOR,
+          backgroundColor: PROD_FILL,
           fill: true, tension: 0.25, pointRadius: 4
         }},
         {{
