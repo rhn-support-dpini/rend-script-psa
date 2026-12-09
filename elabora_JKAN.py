@@ -31,8 +31,8 @@ Output:
         acronimo con email per settimana ISO (2026-W12 … corrente; esclusi mittenti
         in ignora.addr / other.addr, senza indirizzi in grafico).
     <input>-baseline-JBoss.html — report sintetico innalzamento baseline JBoss
-        (riepilogo acronimi per colonna, lavorato/attesa Done, CFD, colonne Kanban,
-        pipeline Scrum con Produzione, burnup/burndown senza stime di fine, WIP).
+        (riepilogo acronimi per colonna, Done e Produzione, CFD, colonne Kanban,
+        burnup, WIP).
     Le righe Description con prefisso "#" generano sotto-righe da colonna X (TAG Temporali);
     A–R (+ Description in AA) sono merge verticali per Title, con bordo rosso pastello per card.
     K (InizioLavorazione(gg)): giorni dal tag "# Inizio Attivita'" a oggi, se presente.
@@ -4966,14 +4966,11 @@ def _html_indice_sezioni_jkan():
 
 BASELINE_JBOSS_HTML_INDICE_SEZIONI = (
     ("acronimi-scope", "Riepilogo acronimi"),
-    ("lavorato-attesa-done", "Rapporto lavorato e attesa — Acronimi Done"),
     ("done-produzione", "Acronimi Done e in Produzione"),
     ("cfd", "Cumulative Flow Diagram (CFD)"),
     ("columns-all", "Evoluzione colonne Kanban"),
     ("columns-grid", "Evoluzione per colonna Kanban"),
-    ("scrum-pipeline", "Pipeline Scrum — non avviato / in delivery / completato / in Produzione"),
     ("burnup", "Burnup — Acronimi Done vs scope"),
-    ("burndown", "Burndown — card rimanenti"),
     ("wip", "WIP — lavoro in corso"),
 )
 
@@ -6018,14 +6015,10 @@ def genera_html_baseline_jboss(
         return
 
     dati = _dati_grafici_jkan(df)
-    dati["stima"] = _dati_stima_ore_grafici(riepilogo_stima or [])
     produzione_serie = serie_cumulativa_in_produzione_per_snapshot(df, card or [])
     dati["scrum"]["produzione"] = produzione_serie
     dati["produzione"] = {"cumulativa": produzione_serie}
     dati["burnup"]["produzione"] = produzione_serie
-    dati["burndown"]["remaining_produzione"] = [
-        SCOPE_TOTALE_CARD - int(n) for n in produzione_serie
-    ]
     done_senza_prod, in_prod_cfd = serie_cfd_done_senza_produzione_e_produzione(
         df, produzione_serie
     )
@@ -6128,17 +6121,6 @@ def genera_html_baseline_jboss(
     </div>
   </section>
 
-  <section id="lavorato-attesa-done">
-    <h2>Rapporto lavorato e attesa</h2>
-    <div class="chart-card chart-card-full">
-      <h3>Rapporto lavorato e attesa — Acronimi Done</h3>
-      <p class="sub">Per ogni card completata: quota ore lavorate e in attesa sul totale. Tooltip con valori in ore.</p>
-      <div class="chart-wrap-ratio-all" id="chart-lavorato-attesa-done-wrap">
-        <canvas id="chart-lavorato-attesa-done"></canvas>
-      </div>
-    </div>
-  </section>
-
   <section id="done-produzione">
     <h2>Acronimi Done e in Produzione</h2>
     <p class="sub">Andamento cumulativo Done e messa in produzione rispetto al tempo.</p>
@@ -6163,21 +6145,10 @@ def genera_html_baseline_jboss(
     </div>
   </section>
 
-  <section id="scrum-pipeline">
-    <h2>Pipeline Scrum — non avviato / in delivery / completato / in Produzione</h2>
-    <p class="sub">Aggregazione per fase: analisi e backlog, lavorazione e test, acronimi completati e in produzione.</p>
-    <div class="chart-wrap"><canvas id="chart-scrum"></canvas></div>
-  </section>
-
   <section id="burnup">
     <h2>Burnup — Acronimi Done vs scope</h2>
     <p class="sub">Scope tracciato = Numero concordato.</p>
     <div class="chart-wrap"><canvas id="chart-burnup"></canvas></div>
-  </section>
-
-  <section id="burndown">
-    <h2>Burndown — card rimanenti vs target</h2>
-    <div class="chart-wrap"><canvas id="chart-burndown"></canvas></div>
   </section>
 
   <section id="wip">
@@ -6350,38 +6321,6 @@ def genera_html_baseline_jboss(
     }})
   }});
 
-  new Chart(document.getElementById("chart-scrum"), {{
-    type: "line",
-    data: {{
-      labels: axisLabels,
-      datasets: legendeSoloPrimaSerie([
-        {{
-          label: "Non avviato (Under analysis + Backlog)",
-          data: D.scrum.not_started,
-          borderColor: "#6366f1",
-          backgroundColor: "rgba(99,102,241,0.12)",
-          fill: true, tension: 0.25, pointRadius: 3
-        }},
-        {{
-          label: "In delivery (WIP)",
-          data: D.scrum.in_delivery,
-          borderColor: "#1a56db",
-          backgroundColor: "rgba(26,86,219,0.12)",
-          fill: true, tension: 0.25, pointRadius: 3
-        }},
-        {{
-          label: "Acronimi Done",
-          data: D.scrum.done,
-          borderColor: "#10b981",
-          backgroundColor: "rgba(16,185,129,0.12)",
-          fill: true, tension: 0.25, pointRadius: 3
-        }},
-        datasetInProduzioneArea()
-      ])
-    }},
-    options: baseOpts
-  }});
-
   new Chart(document.getElementById("chart-burnup"), {{
     type: "line",
     data: {{
@@ -6416,38 +6355,6 @@ def genera_html_baseline_jboss(
     options: baseOpts
   }});
 
-  new Chart(document.getElementById("chart-burndown"), {{
-    type: "line",
-    data: {{
-      labels: axisLabels,
-      datasets: legendeSoloPrimaSerie([
-        {{
-          label: "Rimanente (target − Done)",
-          data: D.burndown.remaining,
-          borderColor: "#ef4444",
-          backgroundColor: "rgba(239,68,68,0.12)",
-          fill: true, tension: 0.25, pointRadius: 4
-        }},
-        {{
-          label: "Rimanente (target − In Produzione)",
-          data: D.burndown.remaining_produzione || [],
-          borderColor: PROD_COLOR,
-          backgroundColor: PROD_FILL,
-          fill: true, tension: 0.25, pointRadius: 4
-        }},
-        {{
-          label: "Ideale lineare",
-          data: D.burndown.ideal,
-          borderColor: "#94a3b8",
-          borderDash: [6, 4],
-          backgroundColor: "transparent",
-          fill: false, tension: 0, pointRadius: 0
-        }}
-      ])
-    }},
-    options: baseOpts
-  }});
-
   new Chart(document.getElementById("chart-wip"), {{
     type: "line",
     data: {{
@@ -6463,92 +6370,6 @@ def genera_html_baseline_jboss(
     options: baseOpts
   }});
 
-  (function() {{
-    const S = D.stima || {{}};
-    function impostaAltezzaGraficoAcronimi(wrapEl, n) {{
-      if (wrapEl) {{
-        wrapEl.style.height = Math.max(400, n * 30) + "px";
-      }}
-    }}
-    function chartLavoratoAttesa(wrapEl, canvasId, block) {{
-      const labels = block.labels || [];
-      impostaAltezzaGraficoAcronimi(wrapEl, labels.length);
-      const lav = (block.lavorato || []).map(function(v) {{
-        return v === null || v === undefined ? 0 : v;
-      }});
-      const att = (block.attesa || []).map(function(v, i) {{
-        if (block.lavorato[i] === null || block.lavorato[i] === undefined) {{
-          return 0;
-        }}
-        return v === null || v === undefined ? 0 : v;
-      }});
-      new Chart(document.getElementById(canvasId), {{
-        type: "bar",
-        data: {{
-          labels: labels,
-          datasets: [
-            {{
-              label: "Lavorato",
-              data: lav,
-              backgroundColor: "rgba(26,86,219,0.78)",
-              stack: "vk"
-            }},
-            {{
-              label: "Attesa",
-              data: att,
-              backgroundColor: "rgba(245,158,11,0.85)",
-              stack: "vk"
-            }}
-          ]
-        }},
-        options: Object.assign({{}}, baseOpts, {{
-          indexAxis: "y",
-          plugins: {{
-            legend: {{ position: "top" }},
-            tooltip: {{
-              callbacks: {{
-                label: function(ctx) {{
-                  const pct = Math.round((ctx.raw || 0) * 1000) / 10;
-                  return ctx.dataset.label + ": " + pct + "%";
-                }},
-                afterBody: function(items) {{
-                  if (!items.length) {{
-                    return "";
-                  }}
-                  const i = items[0].dataIndex;
-                  const v = block.ore_lavorate[i];
-                  const k = block.ore_attesa[i];
-                  const vTxt = v === null || v === undefined ? "n/d" : v + " h";
-                  const kTxt = k === null || k === undefined ? "n/d" : k + " h";
-                  return "Lavorato = " + vTxt + ", Attesa = " + kTxt;
-                }}
-              }}
-            }}
-          }},
-          scales: {{
-            x: {{
-              stacked: true,
-              min: 0,
-              max: 1,
-              title: {{ display: true, text: "Quota sul totale" }},
-              ticks: {{
-                callback: function(v) {{ return Math.round(v * 100) + "%"; }}
-              }}
-            }},
-            y: {{
-              stacked: true,
-              ticks: {{ autoSkip: false, font: {{ size: 11 }} }}
-            }}
-          }}
-        }})
-      }});
-    }}
-    chartLavoratoAttesa(
-      document.getElementById("chart-lavorato-attesa-done-wrap"),
-      "chart-lavorato-attesa-done",
-      S.lavorato_attesa_done || {{}}
-    );
-  }})();
 {js_colonne}
 }})();
 </script>
