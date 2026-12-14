@@ -1997,21 +1997,28 @@ def riepilogo_da_gruppi(ws, gruppi):
 
 
 def riepilogo_stima_ore_da_gruppi(ws, gruppi):
-    """Ore stimate (G) e totale lavorate (V) per card — per report HTML."""
+    """Stima (F/G) e lavorato (T/U) per card — per report HTML."""
     cards = []
     for start, _end in gruppi:
         title = normalizza_testo(ws.cell(row=start, column=1).value)
         status = ws.cell(row=start, column=COL_STATUS).value
+        giornate_stimate = parse_numero(
+            ws.cell(row=start, column=COL_GIORNATE_STIMATE).value
+        )
         ore_stimate = parse_numero(ws.cell(row=start, column=COL_ORE_STIMATE).value)
         tot_ore = parse_numero(ws.cell(row=start, column=COL_TOTALE_ORE).value)
         if tot_ore is None:
             tot_ore = totale_lavorate_hh_da_riga(ws, start)
+        giorni_lavorati = parse_numero(ws.cell(row=start, column=COL_GIORNI).value)
+        if giorni_lavorati is None and tot_ore is not None:
+            giorni_lavorati = tot_ore / 8
         waiting_hh = parse_numero(
             ws.cell(row=start, column=COL_TOTALE_WAITING_HH).value
         )
         done = is_status_acronimi_done(status)
         delta = None
         ratio = None
+        percent_lavorato_su_stima = percentuale_su_estimate(ore_stimate, tot_ore)
         if (
             ore_stimate is not None
             and tot_ore is not None
@@ -2023,12 +2030,15 @@ def riepilogo_stima_ore_da_gruppi(ws, gruppi):
             {
                 "label": _nome_acronimo_da_title(title),
                 "status": normalizza_testo(status),
+                "giornate_stimate": giornate_stimate,
                 "ore_stimate": ore_stimate,
+                "giorni_lavorati": giorni_lavorati,
                 "tot_ore": tot_ore,
                 "waiting_hh": waiting_hh,
                 "done": done,
                 "delta": delta,
                 "ratio": ratio,
+                "percent_lavorato_su_stima": percent_lavorato_su_stima,
             }
         )
     return cards
@@ -2110,6 +2120,51 @@ def _serie_lavorato_attesa_grafico(cards, done_only=False, filtro_tutti=False):
     }
 
 
+def _fascia_percentuale_stima(percentuale):
+    """Fasce colonna S (allineate al foglio data-all)."""
+    if percentuale is None:
+        return None
+    if percentuale <= 75:
+        return "≤75%"
+    if percentuale <= 85:
+        return "76–85%"
+    if percentuale <= 100:
+        return "86–100%"
+    return ">100%"
+
+
+FASCE_PERCENTUALE_STIMA_ORDINE = ("≤75%", "76–85%", "86–100%", ">100%")
+
+
+def _team_totals_stima_done(cards):
+    """Somme F/T e G/U sulle card Done con stima confrontabile."""
+    sum_f = sum_t = sum_g = sum_u = 0.0
+    n = 0
+    for c in cards:
+        if not c.get("done"):
+            continue
+        if c.get("ore_stimate") is None or c.get("tot_ore") is None:
+            continue
+        if c.get("ore_stimate", 0) <= 0:
+            continue
+        n += 1
+        if c.get("giornate_stimate") is not None:
+            sum_f += c["giornate_stimate"]
+        if c.get("giorni_lavorati") is not None:
+            sum_t += c["giorni_lavorati"]
+        sum_g += c["ore_stimate"]
+        sum_u += c["tot_ore"]
+    if n == 0:
+        return None
+    return {
+        "n_card": n,
+        "sum_giornate_stimate": round(sum_f, 2),
+        "sum_giorni_lavorati": round(sum_t, 2),
+        "sum_ore_stimate": round(sum_g, 2),
+        "sum_ore_lavorate": round(sum_u, 2),
+    }
+
+
 def _dati_stima_ore_grafici(cards):
     """Serie Chart.js: rapporto stima/lavorato e delta per card Done."""
     summary = _aggrega_metriche_stima_done(cards)
@@ -2134,8 +2189,42 @@ def _dati_stima_ore_grafici(cards):
     delta_pairs.sort(key=lambda t: t[1], reverse=True)
     ratio_all_pairs.sort(key=lambda t: t[0].lower())
 
+    scatter_gg = []
+    percent_done_labels = []
+    percent_done_values = []
+    bucket_counts = {f: 0 for f in FASCE_PERCENTUALE_STIMA_ORDINE}
+    for c in cards:
+        if not c.get("done"):
+            continue
+        pct = c.get("percent_lavorato_su_stima")
+        fascia = _fascia_percentuale_stima(pct)
+        if fascia is not None:
+            bucket_counts[fascia] += 1
+        if c.get("delta") is None:
+            continue
+        f_val = c.get("giornate_stimate")
+        t_val = c.get("giorni_lavorati")
+        if f_val is not None and t_val is not None and f_val > 0:
+            scatter_gg.append(
+                {
+                    "label": c["label"],
+                    "x": round(f_val, 2),
+                    "y": round(t_val, 2),
+                }
+            )
+        if pct is not None:
+            percent_done_labels.append(c["label"])
+            percent_done_values.append(round(pct, 1))
+
+    percent_done_order = sorted(
+        zip(percent_done_labels, percent_done_values),
+        key=lambda t: t[1],
+        reverse=True,
+    )
+
     return {
         "summary": summary,
+        "team_totals_done": _team_totals_stima_done(cards),
         "delta_done": {
             "labels": [p[0] for p in delta_pairs],
             "values": [p[1] for p in delta_pairs],
@@ -2145,6 +2234,15 @@ def _dati_stima_ore_grafici(cards):
             "labels": [p[0] for p in ratio_all_pairs],
             "values": [p[1] for p in ratio_all_pairs],
             "done": [p[2] for p in ratio_all_pairs],
+        },
+        "scatter_gg_done": scatter_gg,
+        "percent_done": {
+            "labels": [p[0] for p in percent_done_order],
+            "values": [p[1] for p in percent_done_order],
+        },
+        "buckets_done": {
+            "labels": list(FASCE_PERCENTUALE_STIMA_ORDINE),
+            "values": [bucket_counts[f] for f in FASCE_PERCENTUALE_STIMA_ORDINE],
         },
         "lavorato_attesa_done": _serie_lavorato_attesa_grafico(
             cards, done_only=True
@@ -5336,6 +5434,12 @@ def genera_html_jkan(
       background: #fafbfc;
     }}
     .chart-card h3 {{ margin: 0 0 .5rem; font-size: .95rem; font-weight: 600; }}
+    .chart-caption {{
+      margin: 0 0 .75rem; font-size: .85rem; color: var(--muted); line-height: 1.45;
+    }}
+    .stima-scrum-heading {{
+      margin: 1.25rem 0 .35rem; font-size: 1rem; font-weight: 600;
+    }}
     .email-subsection {{ margin: 1.5rem 0 .5rem; font-size: 1rem; font-weight: 600; }}
     .chart-card-full {{ margin-top: 1rem; }}
     .chart-card-full .sub {{ margin: 0 0 .75rem; }}
@@ -5379,18 +5483,44 @@ def genera_html_jkan(
   </section>
 
   <section id="stima-ore">
-    <h2>Bontà stima — Ore Stimate (G) vs Totale ore lavorate (V)</h2>
-    <p class="sub">Confronto sullo snapshot corrente. Nei grafici del rapporto lavorate/stimate, le card <b>Acronimi Done</b> sono in verde e le altre in grigio. Delta ore = stimate − lavorate (positivo = meno ore lavorate rispetto alla stima).</p>
+    <h2>Bontà stima — colonne F/G (stima) vs T/U (lavorato)</h2>
+    <p class="sub">Snapshot corrente del foglio <b>data-all</b>: <b>F</b> Giornate Stimate (tag <code># Estimate</code>), <b>G</b> Ore Stimate (F×8), <b>U</b> Totale ore lavorate (Working+Rework+Fix), <b>T</b> Totale Lavorate (gg). Nei grafici «tutti gli acronimi», le card <b>Acronimi Done</b> sono in verde. Utile in ottica Scrum per la retrospettiva sull'affidabilità delle stime di sprint/rilascio.</p>
 {kpi_stima_html}
     <div class="chart-grid">
       <div class="chart-card">
         <h3>Delta ore per card Done</h3>
+        <p class="chart-caption">Scostamento in ore tra stima e consuntivo: <b>G − U</b> (Ore Stimate meno Totale ore lavorate). Solo card in stato <b>Acronimi Done</b> con entrambi i valori. Barra verde: delta positivo (si è lavorato <em>meno</em> del previsto, margine sulla stima); rossa: delta negativo (si è superata la stima). Ordine per delta decrescente.</p>
         <div class="chart-wrap"><canvas id="chart-stima-delta"></canvas></div>
       </div>
       <div class="chart-card">
         <h3>Rapporto lavorato/stima (Done)</h3>
+        <p class="chart-caption">Quanto del lavoro stimato è stato effettivamente consumato: <b>U ÷ G</b> (stesso insieme di card del grafico a sinistra). Valore <b>1,0</b> (linea tratteggiata) = stima in linea con il consuntivo; <b>&lt; 1</b> = sotto stima; <b>&gt; 1</b> = oltre stima. In retrospettiva Scrum indica se il team ha tendenza a sovrastimare o sottostimare il completamento.</p>
         <div class="chart-wrap"><canvas id="chart-stima-ratio"></canvas></div>
       </div>
+    </div>
+    <h3 class="stima-scrum-heading">Lettura Scrum — giornate stimate vs consuntivo</h3>
+    <p class="sub">Confronti aggiuntivi sulle card <b>Acronimi Done</b> con stima valida: allineati alle colonne Excel e alle fasce colore della colonna <b>S — % Stimato/Lavorato</b> (≤75% verde, 76–85% giallo, 86–100% rosso pastello, &gt;100% rosso).</p>
+    <div class="chart-grid">
+      <div class="chart-card">
+        <h3>Giornate stimate (F) vs giorni lavorati (T)</h3>
+        <p class="chart-caption">Ogni punto è una card Done: asse X = <b>F</b>, asse Y = <b>T</b>. La diagonale indica <b>F = T</b>. Punti sotto la linea: meno giorni lavorati rispetto alla stima in giornate; sopra: più giorni effettivi.</p>
+        <div class="chart-wrap"><canvas id="chart-stima-scatter-gg"></canvas></div>
+      </div>
+      <div class="chart-card">
+        <h3>% lavorato su stima (col. S) — Done</h3>
+        <p class="chart-caption">Percentuale <b>(U ÷ G) × 100</b> come in colonna S. <b>100%</b> = stima esaurita; oltre 100% = sforamento. Ordine per percentuale decrescente.</p>
+        <div class="chart-wrap"><canvas id="chart-stima-percent-done"></canvas></div>
+      </div>
+      <div class="chart-card">
+        <h3>Distribuzione accuratezza stime (Done)</h3>
+        <p class="chart-caption">Quante card Done cadono in ciascuna fascia di colonna S. Aiuta a capire se le stime del backlog completato sono in genere conservative, realistiche o ottimistiche.</p>
+        <div class="chart-wrap"><canvas id="chart-stima-buckets"></canvas></div>
+      </div>
+    </div>
+    <div class="chart-card chart-card-full">
+      <h3>Totali team — stima vs lavorato (Done confrontabili)</h3>
+      <p class="chart-caption">Somma di <b>F</b> vs <b>T</b> (giornate) e <b>G</b> vs <b>U</b> (ore) su tutte le card Done con stima utilizzabile: vista aggregata per capacity/release planning, complementare ai grafici per singola card.</p>
+      <div class="chart-wrap"><canvas id="chart-stima-team-totals"></canvas></div>
     </div>
     <div class="chart-card chart-card-full">
       <h3>Rapporto lavorato/stima — tutti gli acronimi</h3>
@@ -6159,6 +6289,190 @@ def genera_html_jkan(
       ratios,
       ratios.map(function() {{ return "rgba(26,86,219,0.65)"; }})
     );
+
+    const scatterPts = S.scatter_gg_done || [];
+    let maxGg = 1;
+    scatterPts.forEach(function(p) {{
+      maxGg = Math.max(maxGg, p.x, p.y);
+    }});
+    maxGg = Math.ceil(maxGg * 1.15 * 10) / 10;
+    new Chart(document.getElementById("chart-stima-scatter-gg"), {{
+      type: "scatter",
+      data: {{
+        datasets: [
+          {{
+            label: "Card Done",
+            data: scatterPts.map(function(p) {{ return {{ x: p.x, y: p.y }}; }}),
+            backgroundColor: "rgba(16,185,129,0.75)",
+            pointRadius: 6
+          }},
+          {{
+            label: "F = T (stima in giornate)",
+            data: [{{ x: 0, y: 0 }}, {{ x: maxGg, y: maxGg }}],
+            type: "line",
+            borderColor: "#94a3b8",
+            borderDash: [6, 4],
+            pointRadius: 0,
+            fill: false
+          }}
+        ]
+      }},
+      options: Object.assign({{}}, baseOpts, {{
+        plugins: {{
+          legend: {{ position: "top" }},
+          tooltip: {{
+            callbacks: {{
+              label: function(ctx) {{
+                if (ctx.datasetIndex !== 0 || !scatterPts[ctx.dataIndex]) {{
+                  return ctx.dataset.label || "";
+                }}
+                const p = scatterPts[ctx.dataIndex];
+                return p.label + " — F: " + p.x + " gg, T: " + p.y + " gg";
+              }}
+            }}
+          }}
+        }},
+        scales: {{
+          x: {{
+            min: 0,
+            max: maxGg,
+            title: {{ display: true, text: "Giornate stimate (F)" }}
+          }},
+          y: {{
+            min: 0,
+            max: maxGg,
+            title: {{ display: true, text: "Giorni lavorati (T)" }}
+          }}
+        }}
+      }})
+    }});
+
+    const percentDone = S.percent_done || {{ labels: [], values: [] }};
+    const percentWrap = document.getElementById("chart-stima-percent-done");
+    if (percentWrap && percentWrap.parentElement) {{
+      impostaAltezzaGraficoAcronimi(
+        percentWrap.parentElement,
+        Math.max(percentDone.labels.length, 4)
+      );
+    }}
+  new Chart(document.getElementById("chart-stima-percent-done"), {{
+      type: "bar",
+      data: {{
+        labels: percentDone.labels,
+        datasets: [{{
+          label: "% lavorato / stima (col. S)",
+          data: percentDone.values,
+          backgroundColor: (percentDone.values || []).map(function(v) {{
+            if (v <= 75) {{ return "rgba(16,185,129,0.75)"; }}
+            if (v <= 85) {{ return "rgba(245,158,11,0.85)"; }}
+            if (v <= 100) {{ return "rgba(248,113,113,0.75)"; }}
+            return "rgba(220,38,38,0.85)";
+          }})
+        }},
+        {{
+          label: "100% (stima esaurita)",
+          data: (percentDone.labels || []).map(function() {{ return 100; }}),
+          type: "line",
+          borderColor: "#64748b",
+          borderDash: [4, 4],
+          pointRadius: 0,
+          fill: false
+        }}]
+      }},
+      options: Object.assign({{}}, baseOpts, {{
+        indexAxis: "y",
+        plugins: {{
+          legend: {{ position: "top" }},
+          tooltip: {{
+            callbacks: {{
+              label: function(ctx) {{
+                if (ctx.datasetIndex !== 0) {{ return ctx.dataset.label; }}
+                return ctx.raw + " %";
+              }}
+            }}
+          }}
+        }},
+        scales: {{
+          x: {{
+            beginAtZero: true,
+            title: {{ display: true, text: "Percentuale" }},
+            ticks: {{
+              callback: function(v) {{ return v + " %"; }}
+            }}
+          }},
+          y: {{ ticks: {{ autoSkip: false, font: {{ size: 10 }} }} }}
+        }}
+      }})
+    }});
+
+    const buckets = S.buckets_done || {{ labels: [], values: [] }};
+    const bucketColors = [
+      "rgba(16,185,129,0.75)",
+      "rgba(245,158,11,0.85)",
+      "rgba(248,113,113,0.75)",
+      "rgba(220,38,38,0.85)"
+    ];
+    new Chart(document.getElementById("chart-stima-buckets"), {{
+      type: "bar",
+      data: {{
+        labels: buckets.labels,
+        datasets: [{{
+          label: "N. card Done",
+          data: buckets.values,
+          backgroundColor: bucketColors
+        }}]
+      }},
+      options: Object.assign({{}}, baseOpts, {{
+        plugins: {{ legend: {{ display: false }} }},
+        scales: {{
+          y: {{
+            beginAtZero: true,
+            ticks: {{ precision: 0 }},
+            title: {{ display: true, text: "Card" }}
+          }}
+        }}
+      }})
+    }});
+
+    const team = S.team_totals_done;
+    if (team) {{
+      new Chart(document.getElementById("chart-stima-team-totals"), {{
+        type: "bar",
+        data: {{
+          labels: ["Giornate (F / T)", "Ore (G / U)"],
+          datasets: [
+            {{
+              label: "Stimate (F / G)",
+              data: [team.sum_giornate_stimate, team.sum_ore_stimate],
+              backgroundColor: "rgba(100,116,139,0.65)"
+            }},
+            {{
+              label: "Lavorate (T / U)",
+              data: [team.sum_giorni_lavorati, team.sum_ore_lavorate],
+              backgroundColor: "rgba(26,86,219,0.72)"
+            }}
+          ]
+        }},
+        options: Object.assign({{}}, baseOpts, {{
+          plugins: {{
+            legend: {{ position: "top" }},
+            tooltip: {{
+              callbacks: {{
+                afterTitle: function() {{
+                  return "Su " + team.n_card + " card Done confrontabili";
+                }}
+              }}
+            }}
+          }},
+          scales: {{
+            y: {{
+              beginAtZero: true,
+              title: {{ display: true, text: "Totale" }}
+            }}
+          }}
+        }})
+      }});
+    }}
 
     chartLavoratoAttesa(
       document.getElementById("chart-lavorato-attesa-done-wrap"),

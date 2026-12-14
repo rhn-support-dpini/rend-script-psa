@@ -10,6 +10,12 @@ Ultimo aggiornamento: 2026-12-14 (`elabora_JKAN.py` — HTML JKAN allineato al b
 - `genera_html_jkan(..., card=card)` per serie produzione da tag `# Produzione -`.
 - **`goAll`**: copia su Drive anche `<input>-baseline-JBoss.html` (cartella MIRO).
 
+### Sessione 2026-12-14 (b) — `elabora_JKAN.py` (HTML bontà stima / Scrum)
+
+- Sezione **stima-ore**: sottotitoli esplicativi su **Delta ore** (G−U) e **Rapporto lavorato/stima** (U÷G); titolo corretto **F/G vs T/U** (non col. V).
+- Nuovi grafici Scrum su Done: scatter **F vs T**, barre **% col. S**, distribuzione fasce S, **totali team** F/T e G/U.
+- `riepilogo_stima_ore_da_gruppi`: campi `giornate_stimate`, `giorni_lavorati`, `percent_lavorato_su_stima`.
+
 ### Sessione 2026-12-09 — `elabora_JKAN.py` (HTML baseline JBoss — sezioni rimosse)
 
 - **`-baseline-JBoss.html`**: rimosse sezioni **Rapporto lavorato e attesa**, **Pipeline Scrum** e **Burndown** (indice, markup e Chart.js associati). Restano riepilogo acronimi, Done e Produzione, CFD, colonne Kanban, burnup, WIP.
