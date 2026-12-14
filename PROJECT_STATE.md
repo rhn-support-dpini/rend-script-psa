@@ -8,6 +8,7 @@ Ultimo aggiornamento: 2026-12-14 (`elabora_JKAN.py` — HTML JKAN allineato al b
 - **Legenda Chart.js**: su CFD, colonne comparate, Done/Produzione e burnup default come baseline (`legendeSoloPrimaSerie` — visibile solo la prima serie).
 - **KPI stato attuale**: riquadri presenti anche nel baseline con sfondo giallo pastello (`#fffde7`); aggiunta riga **In Produzione** nei KPI dettaglio; griglia «Stato per colonna» come nel report baseline.
 - `genera_html_jkan(..., card=card)` per serie produzione da tag `# Produzione -`.
+- **`goAll`**: copia su Drive anche `<input>-baseline-JBoss.html` (cartella MIRO).
 
 ### Sessione 2026-12-09 — `elabora_JKAN.py` (HTML baseline JBoss — sezioni rimosse)
 

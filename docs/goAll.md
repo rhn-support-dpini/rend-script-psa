@@ -13,7 +13,7 @@ Google Drive                          rend-script-psa/venv/Data/
 │                                                             (copia su Drive; niente file senza timestamp)
 └── Miro/                                  ──copia──►  YYYY-MM-DD-Intesa-JBOSS.csv
     └── *-Intesa-JBOSS.csv                               ──elabora_JKAN.py──►  x-YYYY-MM-DD-Intesa-JBOSS.csv
-                                                         └──►  .xlsx, .html, .docx, dbJKAN.csv
+                                                         └──►  .xlsx, .html, -baseline-JBoss.html, .docx, dbJKAN.csv
 ```
 
 | Fase | Script ausiliario | Elaborazione Python | Rinomina post-successo |
@@ -112,7 +112,7 @@ Su ogni file `*-Intesa-JBOSS.csv` **appena copiato** (senza prefisso `x-`, assen
 python elabora_JKAN.py "<file copiato in Data>"
 ```
 
-- Output: `.xlsx` omonimo, `<input>.html` omonimo dell'Excel, `dbJKAN.csv` (storico, cartella script).
+- Output: `.xlsx` omonimo, `<input>.html`, `<input>-baseline-JBoss.html`, `.docx`, `<input>-Barison.docx`, `dbJKAN.csv` (storico, cartella script). Excel, HTML, baseline HTML e documenti vengono copiati su Drive (`Customers/Miro`).
 - In caso di successo il CSV sorgente viene rinominato con prefisso `x-`.
 - Se esiste già `x-<nome>`, eventuali copie duplicate vengono eliminate.
 
