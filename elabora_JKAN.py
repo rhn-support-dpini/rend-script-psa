@@ -4728,6 +4728,19 @@ def _dati_grafici_jkan(df):
     }
 
 
+def _html_kpi_class_attr(label=None):
+    """Classe CSS KPI; giallo pastello se il riquadro esiste nel report baseline."""
+    if label is not None and label in BASELINE_JBOSS_RIQUADRO_TITOLI:
+        highlight = True
+    elif label == JKAN_KPI_LABEL_SCOPE_BASELINE:
+        highlight = True
+    else:
+        highlight = False
+    if highlight:
+        return ' class="kpi kpi-stato-baseline"'
+    return ' class="kpi"'
+
+
 def _html_griglia_colonne_kanban():
     """Sezione HTML: un mini-grafico per ogni colonna Kanban."""
     cards = []
@@ -4739,6 +4752,13 @@ def _html_griglia_colonne_kanban():
             f'      <div class="chart-wrap-sm"><canvas id="chart-col-{i}"></canvas></div>\n'
             f'    </div>'
         )
+    cards.append(
+        '    <div class="chart-card">\n'
+        f'      <h3>{html.escape(PRODUZIONE_CHART_LABEL)}</h3>\n'
+        '      <div class="chart-wrap-sm">'
+        '<canvas id="chart-col-produzione"></canvas></div>\n'
+        "    </div>"
+    )
     return "\n".join(cards)
 
 
@@ -4860,6 +4880,14 @@ def _html_kpi_top_row_dettaglio(
             ),
         ),
         (
+            PRODUZIONE_CHART_LABEL,
+            len(riepilogo.get("acronimi_in_produzione", [])),
+            _html_kpi_box_dettaglio(
+                None,
+                riepilogo.get("acronimi_in_produzione", []),
+            ),
+        ),
+        (
             "Snapshot",
             len(df),
             _html_kpi_box_dettaglio(None, None, extra_lines=snapshot_extra),
@@ -4867,9 +4895,9 @@ def _html_kpi_top_row_dettaglio(
     ]
 
     return "\n".join(
-        f'    <div class="kpi"><b>{val}</b><span>'
+        f'    <div{_html_kpi_class_attr(label)}><b>{val}</b><span>'
         f'{html.escape(label)}'
-        + (f'<br><small>{dettaglio}</small>' if dettaglio else "")
+        + (f"<br><small>{dettaglio}</small>" if dettaglio else "")
         + "</span></div>"
         for label, val, dettaglio in boxes
     )
@@ -4923,9 +4951,9 @@ def _html_kpi_acronimi(riepilogo):
         ),
     ]
     return "\n".join(
-        f'    <div class="kpi"><b>{val}</b><span>'
+        f'    <div{_html_kpi_class_attr(label)}><b>{val}</b><span>'
         f'{html.escape(label)}'
-        + (f'<br><small>{dettaglio}</small>' if dettaglio else "")
+        + (f"<br><small>{dettaglio}</small>" if dettaglio else "")
         + "</span></div>"
         for label, val, dettaglio in dettagli
     )
@@ -4934,6 +4962,7 @@ def _html_kpi_acronimi(riepilogo):
 JKAN_HTML_INDICE_SEZIONI = (
     ("acronimi-scope", "Riepilogo acronimi"),
     ("stima-ore", "Bontà stima (ore stimate vs lavorate)"),
+    ("done-produzione", "Acronimi Done e in Produzione"),
     ("cfd", "Cumulative Flow Diagram (CFD)"),
     ("columns-all", "Evoluzione colonne Kanban — vista comparata"),
     ("columns-grid", "Evoluzione per colonna Kanban"),
@@ -4982,6 +5011,11 @@ BASELINE_JBOSS_ACRONIMI_RIQUADRI = (
     ("Fab. Test in progress", "Fab test in progress"),
     ("Acronimi Done", "Acronimi done"),
 )
+# Titoli riquadro nel report baseline (per evidenziazione giallo pastello nel report completo).
+BASELINE_JBOSS_RIQUADRO_TITOLI = frozenset(
+    titolo for titolo, _ in BASELINE_JBOSS_ACRONIMI_RIQUADRI
+) | {PRODUZIONE_CHART_LABEL}
+JKAN_KPI_LABEL_SCOPE_BASELINE = "Acronimi concordati"
 
 
 def _html_indice_sezioni_baseline_jboss():
@@ -4998,7 +5032,7 @@ def _html_indice_sezioni_baseline_jboss():
   </nav>"""
 
 
-def _html_riquadri_acronimi_baseline(riepilogo):
+def _html_riquadri_acronimi_baseline(riepilogo, evidenzia_baseline=False):
     """Riquadri scope e colonne Kanban + Produzione (Done con tag)."""
     if not riepilogo:
         return ""
@@ -5011,15 +5045,19 @@ def _html_riquadri_acronimi_baseline(riepilogo):
             acronimi = per_colonna.get(chiave, [])
         n = len(acronimi)
         lista = _html_acronimi_virgola(acronimi)
+        cls = _html_kpi_class_attr(titolo if evidenzia_baseline else None)
         blocchi.append(
-            f'    <div class="kpi"><b>{n}</b><span>'
+            f'    <div{cls}><b>{n}</b><span>'
             f"{html.escape(titolo)}<br><small>Acronimi ({n}): {lista}</small>"
             f"</span></div>"
         )
     prod = riepilogo.get("acronimi_in_produzione", [])
     n_prod = len(prod)
+    cls_prod = _html_kpi_class_attr(
+        PRODUZIONE_CHART_LABEL if evidenzia_baseline else None
+    )
     blocchi.append(
-        f'    <div class="kpi"><b>{n_prod}</b><span>'
+        f'    <div{cls_prod}><b>{n_prod}</b><span>'
         f"In Produzione<br><small>"
         f"Acronimi ({n_prod}): {_html_acronimi_virgola(prod)}</small>"
         f"</span></div>"
@@ -5114,6 +5152,24 @@ def _js_griglia_colonne_kanban():
     }},
     options: baseOptsSm
   }});""")
+    prod_label = json.dumps(PRODUZIONE_CHART_LABEL, ensure_ascii=False)
+    prod_color = json.dumps(PRODUZIONE_CHART_COLOR)
+    prod_fill = json.dumps(PRODUZIONE_CHART_FILL)
+    blocks.append(f"""
+  new Chart(document.getElementById("chart-col-produzione"), {{
+    type: "line",
+    data: {{
+      labels: axisLabels,
+      datasets: [{{
+        label: {prod_label},
+        data: (D.produzione && D.produzione.cumulativa) ? D.produzione.cumulativa : [],
+        borderColor: {prod_color},
+        backgroundColor: {prod_fill},
+        fill: true, tension: 0.3, pointRadius: 3
+      }}]
+    }},
+    options: baseOptsSm
+  }});""")
     return "".join(blocks)
 
 
@@ -5124,12 +5180,24 @@ def genera_html_jkan(
     riepilogo_acronimi=None,
     riepilogo_stima=None,
     finestre_attivita=None,
+    card=None,
 ):
     """Genera report HTML Scrum/Kanban con burnup, burndown, CFD ed evoluzione colonne."""
     if df.empty:
         return
 
     dati = _dati_grafici_jkan(df)
+    produzione_serie = serie_cumulativa_in_produzione_per_snapshot(df, card or [])
+    dati["scrum"]["produzione"] = produzione_serie
+    dati["produzione"] = {"cumulativa": produzione_serie}
+    dati["burnup"]["produzione"] = produzione_serie
+    done_senza_prod, in_prod_cfd = serie_cfd_done_senza_produzione_e_produzione(
+        df, produzione_serie
+    )
+    dati["cfd"] = {
+        "done_senza_produzione": done_senza_prod,
+        "in_produzione": in_prod_cfd,
+    }
     dati["stima"] = _dati_stima_ore_grafici(riepilogo_stima or [])
     dati_email = _dati_grafico_email_settimana(riepilogo_acronimi)
     dati["email_weekly"] = dati_email
@@ -5158,6 +5226,9 @@ def genera_html_jkan(
     griglia_html = _html_griglia_colonne_kanban()
     js_colonne = _js_griglia_colonne_kanban()
     kpi_acronimi_html = _html_kpi_acronimi(riepilogo_acronimi)
+    riquadri_colonne_html = _html_riquadri_acronimi_baseline(
+        riepilogo_acronimi, evidenzia_baseline=True
+    )
     thead_cols = "".join(
         f"<th>{KANBAN_DISPLAY_LABELS[col]}</th>" for col in KANBAN_SNAPSHOT_COLS
     )
@@ -5222,6 +5293,7 @@ def genera_html_jkan(
       background: var(--card); border: 1px solid var(--border);
       border-radius: 8px; padding: .85rem 1rem;
     }}
+    .kpi.kpi-stato-baseline {{ background: #fffde7; }}
     .kpi b {{ display: block; font-size: 1.5rem; color: var(--accent); }}
     .kpi span {{ font-size: .85rem; color: var(--muted); }}
     .kpi span small {{ display: block; margin-top: .35rem; font-size: .78rem; line-height: 1.35; color: var(--muted); }}
@@ -5300,6 +5372,10 @@ def genera_html_jkan(
     <div class="kpis kpis-acronimi">
 {kpi_acronimi_html}
     </div>
+    <h3 class="sub" style="margin-top:1rem;font-size:.98rem;color:var(--text);font-weight:600;">Stato per colonna (come report baseline JBoss)</h3>
+    <div class="kpis kpis-acronimi">
+{riquadri_colonne_html}
+    </div>
   </section>
 
   <section id="stima-ore">
@@ -5339,9 +5415,15 @@ def genera_html_jkan(
     </div>
   </section>
 
+  <section id="done-produzione">
+    <h2>Acronimi Done e in Produzione</h2>
+    <p class="sub">Andamento cumulativo Done e messa in produzione rispetto al tempo.</p>
+    <div class="chart-wrap-lg"><canvas id="chart-done-produzione"></canvas></div>
+  </section>
+
   <section id="cfd">
     <h2>Cumulative Flow Diagram (CFD)</h2>
-    <p class="sub">Evoluzione cumulativa delle colonne Kanban nel tempo — visualizzazione tipica Scrum/Agile per individuare colli di bottiglia e squilibri nel flusso.</p>
+    <p class="sub">Aree da colonne Kanban; <b>Acronimi Done</b> è scissa tra completati non ancora in produzione e <b>In Produzione</b>.</p>
     <div class="chart-wrap-lg"><canvas id="chart-cfd"></canvas></div>
   </section>
 
@@ -5445,6 +5527,39 @@ def genera_html_jkan(
     plugins: {{ legend: {{ display: false }} }}
   }});
 
+  const serieInProduzione = (D.produzione && D.produzione.cumulativa)
+    ? D.produzione.cumulativa
+    : (D.scrum.produzione || []);
+  const PROD_COLOR = {json.dumps(PRODUZIONE_CHART_COLOR)};
+  const PROD_FILL = {json.dumps(PRODUZIONE_CHART_FILL)};
+  const PROD_LABEL = {json.dumps(PRODUZIONE_CHART_LABEL, ensure_ascii=False)};
+
+  function datasetInProduzioneLine(extra) {{
+    return Object.assign({{
+      label: PROD_LABEL,
+      data: serieInProduzione,
+      borderColor: PROD_COLOR,
+      backgroundColor: "transparent",
+      fill: false,
+      tension: 0.25,
+      pointRadius: 4,
+      borderWidth: 2.5,
+      order: 0
+    }}, extra || {{}});
+  }}
+
+  function datasetInProduzioneArea(extra) {{
+    return Object.assign({{
+      label: PROD_LABEL,
+      data: serieInProduzione,
+      borderColor: PROD_COLOR,
+      backgroundColor: PROD_FILL,
+      fill: true,
+      tension: 0.25,
+      pointRadius: 4
+    }}, extra || {{}});
+  }}
+
   function colDataset(col, stackId) {{
     return {{
       label: D.column_labels[col] || col,
@@ -5458,11 +5573,54 @@ def genera_html_jkan(
     }};
   }}
 
+  function stackedCfdArea(label, data, color, stackId) {{
+    return {{
+      label: label,
+      data: data,
+      borderColor: color,
+      backgroundColor: color,
+      stack: stackId,
+      fill: true,
+      tension: 0.25,
+      pointRadius: 2
+    }};
+  }}
+
+  function legendeSoloPrimaSerie(datasets) {{
+    return datasets.map(function(ds, index) {{
+      return Object.assign({{}}, ds, {{ hidden: index !== 0 }});
+    }});
+  }}
+
+  function buildCfdDatasets() {{
+    const split = D.cfd || {{}};
+    const out = [];
+    COLS.forEach(function(col) {{
+      if (col === "Acronimi done") {{
+        out.push(stackedCfdArea(
+          D.column_labels[col] || col,
+          split.done_senza_produzione || D.stacked[col],
+          D.colors[col],
+          "cfd"
+        ));
+        out.push(stackedCfdArea(
+          PROD_LABEL,
+          split.in_produzione || [],
+          PROD_COLOR,
+          "cfd"
+        ));
+      }} else {{
+        out.push(colDataset(col, "cfd"));
+      }}
+    }});
+    return out;
+  }}
+
   new Chart(document.getElementById("chart-cfd"), {{
     type: "line",
     data: {{
       labels: axisLabels,
-      datasets: COLS.map(function(col) {{ return colDataset(col, "cfd"); }})
+      datasets: legendeSoloPrimaSerie(buildCfdDatasets())
     }},
     options: Object.assign({{}}, baseOpts, {{
       scales: {{
@@ -5477,7 +5635,7 @@ def genera_html_jkan(
     type: "line",
     data: {{
       labels: axisLabels,
-      datasets: COLS.map(function(col) {{
+      datasets: legendeSoloPrimaSerie(COLS.map(function(col) {{
         return {{
           label: D.column_labels[col] || col,
           data: D.columns[col],
@@ -5487,7 +5645,27 @@ def genera_html_jkan(
           tension: 0.3,
           pointRadius: 3
         }};
-      }})
+      }}).concat([datasetInProduzioneLine({{ borderDash: [5, 3] }})]))
+    }},
+    options: Object.assign({{}}, baseOpts, {{
+      plugins: {{ legend: {{ position: "bottom" }} }}
+    }})
+  }});
+
+  new Chart(document.getElementById("chart-done-produzione"), {{
+    type: "line",
+    data: {{
+      labels: axisLabels,
+      datasets: legendeSoloPrimaSerie([
+        {{
+          label: "Acronimi Done",
+          data: D.scrum.done,
+          borderColor: "#10b981",
+          backgroundColor: "rgba(16,185,129,0.12)",
+          fill: true, tension: 0.25, pointRadius: 4
+        }},
+        datasetInProduzioneArea()
+      ])
     }},
     options: Object.assign({{}}, baseOpts, {{
       plugins: {{ legend: {{ position: "bottom" }} }}
@@ -5529,7 +5707,7 @@ def genera_html_jkan(
     type: "line",
     data: {{
       labels: axisLabels,
-      datasets: [
+      datasets: legendeSoloPrimaSerie([
         {{
           label: "Acronimi Done",
           data: D.burnup.done,
@@ -5537,6 +5715,7 @@ def genera_html_jkan(
           backgroundColor: "rgba(16,185,129,0.15)",
           fill: true, tension: 0.25, pointRadius: 4
         }},
+        datasetInProduzioneArea(),
         {{
           label: "Scope tracciato",
           data: D.burnup.scope,
@@ -5553,7 +5732,7 @@ def genera_html_jkan(
           backgroundColor: "transparent",
           fill: false, tension: 0, pointRadius: 0
         }}
-      ]
+      ])
     }},
     options: baseOpts
   }});
@@ -6414,6 +6593,7 @@ def elabora(input_csv):
         riepilogo_acronimi=riepilogo_acronimi,
         riepilogo_stima=riepilogo_stima,
         finestre_attivita=finestre_attivita,
+        card=card,
     )
     genera_html_baseline_jboss(
         df_storico,

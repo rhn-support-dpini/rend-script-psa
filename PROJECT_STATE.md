@@ -1,6 +1,13 @@
 # PROJECT_STATE — rend-script-psa
 
-Ultimo aggiornamento: 2026-12-09 (`elabora_JKAN.py` — report HTML baseline JBoss).
+Ultimo aggiornamento: 2026-12-14 (`elabora_JKAN.py` — HTML JKAN allineato al baseline su Produzione).
+
+### Sessione 2026-12-14 — `elabora_JKAN.py` (report HTML completo vs baseline JBoss)
+
+- **`<input>.html`**: CFD con split **Acronimi Done** / **In Produzione** (come `-baseline-JBoss.html`); nuova sezione **Acronimi Done e in Produzione**; burnup e vista colonne con serie produzione; mini-grafico **In Produzione** nella griglia colonne.
+- **Legenda Chart.js**: su CFD, colonne comparate, Done/Produzione e burnup default come baseline (`legendeSoloPrimaSerie` — visibile solo la prima serie).
+- **KPI stato attuale**: riquadri presenti anche nel baseline con sfondo giallo pastello (`#fffde7`); aggiunta riga **In Produzione** nei KPI dettaglio; griglia «Stato per colonna» come nel report baseline.
+- `genera_html_jkan(..., card=card)` per serie produzione da tag `# Produzione -`.
 
 ### Sessione 2026-12-09 — `elabora_JKAN.py` (HTML baseline JBoss — sezioni rimosse)
 
