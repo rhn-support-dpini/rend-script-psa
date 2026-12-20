@@ -44,6 +44,8 @@ Configurazione (cartella dello script):
                      - codice interno (colonna A, Tabella di Export) → tab Export/HTML.
                      I calcoli e il foglio dati usano solo record PSA conformi
                      (vedi validazione in caricamento → .RecordError / .RecordErrorAssignment).
+    .Error          Dettaglio coerenza OPA/rif./progetto (righe Excel) e riepilogo combinazioni
+                     distinte (non più in console).
     .prjDB.json     Per Project Name (cwd): Opportunity, End Date, days_redempted_*;
                      display=y (o assente) → riga RHProj; display=n → riga omessa.
 """
@@ -866,6 +868,7 @@ def verifica_coerenza_ab_per_riferimento_tabella_1(
     col_proj,
     tabella_effettiva=None,
     tabella_riferimento=None,
+    error_path=None,
 ):
     """Controlla coerenza OPA / rif. tabella 1 / Progetto (tab riepilogo + cust.config)."""
     report = calcola_verifica_coerenza_opa_rif_progetto(
@@ -874,29 +877,35 @@ def verifica_coerenza_ab_per_riferimento_tabella_1(
     n_discrepanze = report['n_codici_con_discrepanza']
     n_codici = report['n_codici_distinti']
 
+    dettaglio_file = []
     for block in _iter_blocchi_log_coerenza_opa_rif(report):
         rif1, n_gruppo, dettagli = block
-        log.warning(
-            "Discrepanza OPA/progetto per Rif. tabella 1=%r (%d righe nel tab dati):",
-            rif1,
-            n_gruppo,
+        dettaglio_file.append(
+            f"Discrepanza OPA/progetto per Rif. tabella 1={rif1!r} "
+            f"({n_gruppo} righe nel tab dati):"
         )
         for det in dettagli:
-            log.warning(
-                "  OPA=%r  Progetto=%r  [%s] atteso OPA=%r Progetto=%r → righe Excel: %s",
-                det['opa'],
-                det['progetto'],
-                det['motivo'],
-                det['opa_atteso'],
-                det['progetto_atteso'],
-                det['righe_excel'],
+            dettaglio_file.append(
+                f"  OPA={det['opa']!r}  Progetto={det['progetto']!r}  [{det['motivo']}] "
+                f"atteso OPA={det['opa_atteso']!r} Progetto={det['progetto_atteso']!r} "
+                f"→ righe Excel: {det['righe_excel']}"
             )
+
+    if dettaglio_file:
+        _append_file_error(error_path, [
+            '## Coerenza OPA / Rif. tabella 1 / Progetto',
+            '',
+            *_intervalla_righe_file_error(dettaglio_file),
+            '',
+        ])
 
     if n_discrepanze:
         log.warning(
-            "Verifica OPA/rif. tabella 1/progetto: %d codici con discrepanze su %d distinti.",
+            "Verifica OPA/rif. tabella 1/progetto: %d codici con discrepanze su %d distinti "
+            "(dettaglio righe Excel in %s).",
             n_discrepanze,
             n_codici,
+            FILE_ERROR,
         )
     elif n_codici:
         log.info(
@@ -927,21 +936,28 @@ def tabella_riepilogo_opa_rif_progetto(df_dati, col_proj):
     return viste
 
 
-def log_tabella_riepilogo_opa_rif_progetto(righe):
+def scrivi_riepilogo_opa_rif_progetto_su_error(error_path, righe):
+    """Scrive il riepilogo combinazioni distinte in ``.Error`` (non in console)."""
+    lines = [
+        '## Riepilogo OPA / Rif. tabella 1 / Progetto (combinazioni distinte)',
+        '',
+    ]
     if not righe:
-        log.info("Riepilogo OPA / Rif. tabella 1 / Progetto: nessuna riga.")
-        return
+        lines.append('(nessuna riga)')
+    else:
+        righe_log = [
+            f"  OPA={row['opa']!r}  Rif. tabella 1={row['rif1']!r}  "
+            f"Progetto={row['progetto']!r}"
+            for row in righe
+        ]
+        lines.extend(_intervalla_righe_file_error(righe_log))
+    lines.append('')
+    _append_file_error(error_path, lines)
     log.info(
-        "Riepilogo OPA / Rif. tabella 1 / Progetto (%d combinazioni distinte):",
+        "   Riepilogo OPA / Rif. tabella 1 / Progetto: %d combinazioni → %s",
         len(righe),
+        FILE_ERROR,
     )
-    for row in righe:
-        log.info(
-            "  OPA=%r  Rif. tabella 1=%r  Progetto=%r",
-            row['opa'],
-            row['rif1'],
-            row['progetto'],
-        )
 
 
 def _iter_blocchi_log_coerenza_opa_rif(report):
@@ -1094,6 +1110,7 @@ PSA_SEPARATORE_RECORD = ';'
 PSA_IDX_ASSIGNMENT_NAME = 2
 FILE_RECORD_ERROR = '.RecordError'
 FILE_RECORD_ERROR_ASSIGNMENT = '.RecordErrorAssignment'
+FILE_ERROR = '.Error'
 # Cache intestazione letta da un export DvP (sopravvive alla rimozione del file DvP).
 FILE_INTESTAZIONE_PSA_CACHE = '.psaIntestazioneRiferimento'
 PSA_N_SEGMENTI_ASSIGNMENT = 6
@@ -1200,6 +1217,47 @@ def risolvi_intestazione_psa_attesa(input_path):
 
 def _percorso_file_record_error(input_path, nome_file):
     return os.path.join(os.path.dirname(os.path.abspath(input_path)), nome_file)
+
+
+def _percorso_file_error(input_path):
+    return _percorso_file_record_error(input_path, FILE_ERROR)
+
+
+def _init_file_error(path, input_path):
+    """Sovrascrive ``.Error`` con intestazione run (sezioni appendute in seguito)."""
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as fh:
+        fh.write(f"# elabora_progetti — {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+        fh.write(f"# Input: {os.path.abspath(input_path)}\n\n")
+
+
+_N_RIGHE_VUOTE_TRA_LOG_ERROR = 10
+
+
+def _intervalla_righe_file_error(righe_log):
+    """Inserisce ``_N_RIGHE_VUOTE_TRA_LOG_ERROR`` righe vuote tra messaggi ex-console."""
+    if not righe_log:
+        return []
+    out = []
+    blank = [''] * _N_RIGHE_VUOTE_TRA_LOG_ERROR
+    for i, line in enumerate(righe_log):
+        if i:
+            out.extend(blank)
+        out.append(line)
+    return out
+
+
+def _append_file_error(path, lines):
+    if not path or not lines:
+        return
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(path, 'a', encoding='utf-8') as fh:
+        for line in lines:
+            fh.write(f"{line.rstrip()}\n")
 
 
 def _normalizza_campi_record_psa(row, n_colonne):
@@ -4553,6 +4611,8 @@ def elabora_dati(file_excel_input, file_cust_config, file_output, cliente_filter
             return
 
         log.info("1. Caricamento e preparazione dati...")
+        path_error = _percorso_file_error(file_excel_input)
+        _init_file_error(path_error, file_excel_input)
         df_src, df_dati_comp, col_proj, col_period, col_role_name, col_estimated, col_actual = carica_dati(file_excel_input, config)
 
         df_dati_comp_full = df_dati_comp.copy()
@@ -4566,6 +4626,7 @@ def elabora_dati(file_excel_input, file_cust_config, file_output, cliente_filter
             col_proj,
             tabella_effettiva=tabella_opa_rif_progetto,
             tabella_riferimento=tabella_rif_opa_progetto,
+            error_path=path_error,
         )
 
         if cliente_filter:
@@ -4717,7 +4778,7 @@ def elabora_dati(file_excel_input, file_cust_config, file_output, cliente_filter
 
         wb.save(file_output)
         rimuovi_result_psa_senza_timestamp_in_cartella(file_output)
-        log_tabella_riepilogo_opa_rif_progetto(tabella_opa_rif_progetto)
+        scrivi_riepilogo_opa_rif_progetto_su_error(path_error, tabella_opa_rif_progetto)
         log.info("SUCCESSO: File generato con tutte le intestazioni e dati codice interno.")
 
     except Exception as e:

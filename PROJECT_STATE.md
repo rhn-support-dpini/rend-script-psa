@@ -1,6 +1,11 @@
 # PROJECT_STATE — rend-script-psa
 
-Ultimo aggiornamento: 2026-12-14 (`elabora_JKAN.py` — HTML JKAN allineato al baseline su Produzione).
+Ultimo aggiornamento: 2026-12-20 (`elabora_progetti.py` — dettaglio coerenza OPA e riepilogo combinazioni in `.Error`).
+
+### Sessione 2026-12-20 — `elabora_progetti.py` (log verboso → `.Error`)
+
+- File **`.Error`** accanto all’input PSA: dettaglio discrepanze OPA/rif./progetto con **righe Excel** e riepilogo combinazioni distinte (prima in console); **10 righe vuote** tra ogni messaggio ex-log.
+- In console restano solo riepiloghi sintetici con rimando a `.Error`; foglio **VERIFICA** invariato.
 
 ### Sessione 2026-12-14 — `elabora_JKAN.py` (report HTML completo vs baseline JBoss)
 
@@ -43,6 +48,7 @@ Automazione per elaborare export **PSA** (assegnazioni / pianificazione) e **MIR
 | `copia_drive-PSA.sh` / `copia_drive-Miro.sh` | Copia incrementale da Drive |
 | `script.config` / `cust.config` | Indici colonne input e parametri report PSA |
 | `.prjIgnore` | Codici progetto esclusi dalla **Tabella di Export** (non dai calcoli) |
+| `.Error` | Dettaglio coerenza OPA/rif./progetto (righe Excel) e riepilogo combinazioni distinte |
 
 **Esecuzione consigliata:** `cd rend-script-psa/venv && ../goAll`
 
@@ -57,9 +63,9 @@ Automazione per elaborare export **PSA** (assegnazioni / pianificazione) e **MIR
 ### Sessione 2026-12-01 — `elabora_progetti.py` (coerenza A/B vs rif. tabella 1)
 
 - Verifica **OPA / Rif. tabella 1 / Progetto**: combinazioni distinte dal tab **dati** confrontate con `RifTab1OpaProgettoN` in **cust.config** (formato `OPA|rif1|Project Name`); segnala più triple per stesso rif. 1 o triple diverse dal riferimento.
-- Discrepanze → `log.warning` e tabella in fondo al foglio **VERIFICA** (OPA, progetto, attesi, motivo, righe Excel).
+- Discrepanze → dettaglio in **`.Error`** (+ `log.warning` sintetico) e tabella in fondo al foglio **VERIFICA** (OPA, progetto, attesi, motivo, righe Excel).
 - Tab **dati**: riga grigia solo se ≠ 6 campi `|` (campi vuoti ammessi); giallo pastello se ref-key non è esattamente `A@B@C@D` o `A&B&C&D` (vuoto o 1–3 codici inclusi).
-- A fine run: tabella distinte **OPA / Rif. tabella 1 / Progetto** su log e foglio **VERIFICA**.
+- A fine run: tabella distinte **OPA / Rif. tabella 1 / Progetto** in **`.Error`** e foglio **VERIFICA**.
 
 ### Sessione 2026-11-23 — `crea_PSA_Doc.py`
 
